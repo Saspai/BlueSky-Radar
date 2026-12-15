@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body style="visibility:hidden">
 <div id="map"></div>
 <canvas id="overlay"></canvas>
 
@@ -37,6 +37,7 @@
   <button id="zoom-in" title="放大" aria-label="放大">+</button>
   <button id="zoom-out" title="缩小" aria-label="缩小">−</button>
   <button id="fit" title="显示全部航班">全览</button>
+  <button id="lang" title="切换到英文"><span lang="en">EN</span></button>
 </nav>
 
 <section id="panel" class="card panel" hidden></section>
@@ -51,6 +52,7 @@
   <i class="dot twin-only"></i><div id="twin-info" class="live-info twin-only"></div><button id="twin-area" class="twin-only" title="只仿真当前画面范围内的真实飞机，最大半径 250 海里">以画面为范围</button>
   <button id="scenario" data-panel="scenarios" class="scenario" title="加载其他场景">场景</button>
 </footer>
+<script type="module" src="i18n.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,4 +1,5 @@
 // Reads airway files into legs: [airway, fix, lat, lon, fix, lat, lon, lowFL, highFL]
+import { T } from './i18n.js';
 
 const FIELDS = {
   airway: ['airway', 'route', 'awy', 'name', 'ident', 'txtdesig', 'code_airway', '航路', '航线', '航路名', '航路代号', '航路名称'],
@@ -68,7 +69,7 @@ function parseCsv(text) {
           get(b, 'fix') || '', coord(get(b, 'lat'), true), coord(get(b, 'lon'), false), fl(get(b, 'low'), 0), fl(get(b, 'up'), 660)]);
       }
     }
-  } else throw new Error('CSV 缺少必要的列：airway、fix、lat、lon');
+  } else throw new Error(T('CSV 缺少必要的列：airway、fix、lat、lon'));
   return { legs, skipped };
 }
 
@@ -79,7 +80,7 @@ function parseGeoJson(data) {
     const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
     if (!lines.length) continue;
     const byName = keys => { const k = Object.keys(props).find(p => keys.includes(p.toLowerCase()) && props[p] != null); return k && props[k]; };
-    const name = String(byName(FIELDS.airway) ?? f.id ?? `航路${++n}`);
+    const name = String(byName(FIELDS.airway) ?? f.id ?? T('航路{0}', ++n));
     const fixes = Array.isArray(props.fixes) ? props.fixes : [];
     for (const line of lines) for (let i = 1; i < line.length; i++) {
       const first = i === 1 ? byName(FIELDS.from) : '', last = i === line.length - 1 ? byName(FIELDS.to) : '';
@@ -114,12 +115,12 @@ export async function readAirwayFile(file) {
   text = text.replace(/^﻿/, '');
   let result;
   if (/^\s*[{[]/.test(text)) {
-    try { result = parseGeoJson(JSON.parse(text)); } catch { throw new Error('GeoJSON 内容无法解析'); }
+    try { result = parseGeoJson(JSON.parse(text)); } catch { throw new Error(T('GeoJSON 内容无法解析')); }
   } else if (/\.dat$/i.test(file.name)) result = parseXplane(text);
   else result = parseCsv(text);
-  if (!result.legs.length) throw new Error('文件里没有找到可用的航段');
+  if (!result.legs.length) throw new Error(T('文件里没有找到可用的航段'));
   if (result.legs.some(l => Math.abs(l[2]) > 90 || Math.abs(l[5]) > 90 || Math.abs(l[3]) > 180 || Math.abs(l[6]) > 180))
-    throw new Error('坐标超出范围，请确认使用的是 WGS84 经纬度');
+    throw new Error(T('坐标超出范围，请确认使用的是 WGS84 经纬度'));
   return result;
 }
 

@@ -6,7 +6,7 @@
 
 > 只供学习和仿真，不能用于真实飞行或空管。
 
-![实时仿真：一架真实的波音 777 按指令转弯并下降，地图上显示风向杆](docs/screenshots/live-simulation.jpg)
+![实时仿真：一架真实的波音 777 按指令转弯并下降，地图上显示风向杆](docs/screenshots/zh/live-simulation.jpg)
 
 *实时仿真：一架真实的波音 777 收到指令后转弯并下降。卡片里显示它偏离真实位置多远，以及遇到的风。*
 
@@ -17,16 +17,17 @@
 - **真实航班**：查看此刻正在飞的飞机。
 - **真实风**：使用 Open-Meteo 预报风，实时仿真中再用飞机回传的风修正。
 - **航路**：在地图上显示航路，支持导入 GeoJSON、CSV 和 X-Plane `awy.dat`。
+- **中英文界面**：默认跟随浏览器语言，点地图右侧的 **EN** / **中文** 按钮切换。
 
 ## 运行截图
 
 **仿真**：BlueSky 场景，显示所选航班沿航路的路线和冲突预警
 
-![仿真模式](docs/screenshots/simulation.jpg)
+![仿真模式](docs/screenshots/zh/simulation.jpg)
 
 **真实航班**：真实的空中交通，显示所选航班飞过的航迹、高度和速度
 
-![真实航班模式](docs/screenshots/live-flights.jpg)
+![真实航班模式](docs/screenshots/zh/live-flights.jpg)
 
 ## 让 AI 帮你安装
 
@@ -75,6 +76,7 @@
 
 ## 需要知道的
 
+- BlueSky 自己的命令回复和场景名称在两种语言下都是英文。
 - 美国航路来自 FAA（2026 年 10 月），其他地区的航路是 2013 年的，航空公司航线是 2014 年的。
 - 实时数据来自志愿者的接收机，欧洲和美国最全。起降机场按航班号查询，可能有误。
 - 服务只接受本机访问。它会向下面的网站请求地图、航班和天气，这些网站会看到你所看的区域。
@@ -89,7 +91,7 @@
 | `app/wind.py` | 风场 |
 | `app/airways.py`、`app/routes.py` | 航路和航线 |
 | `app/update_navdata.py` | 重新下载 FAA 航路和 OpenFlights 航线 |
-| `app/web/` | 网页界面 |
+| `app/web/` | 网页界面，中英文文字在 `i18n.js` |
 | `data/scenario/` | BlueSky 自带的场景 |
 | `docs/screenshots/` | 本页的截图 |
 

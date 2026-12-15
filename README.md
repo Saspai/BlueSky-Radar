@@ -2,31 +2,32 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-An air traffic radar and simulator in your browser, built on [BlueSky](https://github.com/TUDelft-CNS-ATM/bluesky) 1.1.1, the open source air traffic simulator from TU Delft. This is an independent project, not affiliated with TU Delft. The interface is in Chinese.
+An air traffic radar and simulator in your browser, built on [BlueSky](https://github.com/TUDelft-CNS-ATM/bluesky) 1.1.1, the open source air traffic simulator from TU Delft. This is an independent project, not affiliated with TU Delft.
 
 > For learning and simulation only. Never use it for real flight or air traffic control.
 
-![Live simulation: a real Boeing 777 was told to turn and descend, with wind barbs on the map](docs/screenshots/live-simulation.jpg)
+![Live simulation: a real Boeing 777 was told to turn and descend, with wind barbs on the map](docs/screenshots/en/live-simulation.jpg)
 
 *Live simulation: a real Boeing 777 that was told to turn and descend. The card shows how far it is from its real position, and the wind it meets.*
 
 ## Features
 
-- **Simulation** (仿真): run BlueSky scenarios, pause or speed them up, or generate flights that follow airways between real airline city pairs.
-- **Live simulation** (实时仿真): real aircraft enter the simulation. They follow live data until you give one an instruction; from then on BlueSky flies it.
-- **Live flights** (真实航班): watch the aircraft that are flying right now.
+- **Simulation**: run BlueSky scenarios, pause or speed them up, or generate flights that follow airways between real airline city pairs.
+- **Live simulation**: real aircraft enter the simulation. They follow live data until you give one an instruction; from then on BlueSky flies it.
+- **Live flights**: watch the aircraft that are flying right now.
 - **Real wind**: Open-Meteo forecast winds, corrected in live simulation with the wind that aircraft report.
 - **Airways**: shown on the map; import your own as GeoJSON, CSV or X-Plane `awy.dat`.
+- **English and Chinese**: follows your browser's language; switch with the **中文** / **EN** button at the right of the map.
 
 ## Screenshots
 
 **Simulation**: a BlueSky scenario with the selected flight's route along airways and conflict warnings
 
-![Simulation mode](docs/screenshots/simulation.jpg)
+![Simulation mode](docs/screenshots/en/simulation.jpg)
 
 **Live flights**: real traffic with the flown track, altitude and speed of the selected flight
 
-![Live flights mode](docs/screenshots/live-flights.jpg)
+![Live flights mode](docs/screenshots/en/live-flights.jpg)
 
 ## Install with an AI assistant
 
@@ -75,6 +76,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 
 ## Good to know
 
+- BlueSky's own command replies and scenario names are in English in both languages.
 - US airways are from the FAA (October 2026), airways elsewhere from 2013, and airline routes from 2014.
 - Live data comes from volunteers' receivers; coverage is best in Europe and the US. Origins and destinations are looked up by callsign and can be wrong.
 - The server only accepts connections from your own computer. It requests maps, flights and weather from the services below, which can see the area you are looking at.
@@ -89,7 +91,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | `app/wind.py` | wind field |
 | `app/airways.py`, `app/routes.py` | airways and airline routes |
 | `app/update_navdata.py` | downloads FAA airways and OpenFlights routes again |
-| `app/web/` | web interface |
+| `app/web/` | web interface; its texts in both languages are in `i18n.js` |
 | `data/scenario/` | scenarios that come with BlueSky |
 | `docs/screenshots/` | screenshots on this page |
 

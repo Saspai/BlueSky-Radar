@@ -1,4 +1,5 @@
 // Reference data: aircraft types and silhouettes, airlines, altitude colours.
+import { T } from './i18n.js';
 
 // Silhouettes are drawn nose-up around (0,0) in a 32x32 box.
 export const SHAPES = {
@@ -58,6 +59,7 @@ export function typeInfo(code) {
     info = hit ? { name: hit[1], shape: hit[2], scale: hit[3] } : { name: null, shape: 'jet', scale: 0.95 };
     if (code.toUpperCase() === 'EA31' || code.toUpperCase() === 'A310') info = { name: '空客 A310', shape: 'heavy', scale: 1 };
     else if (/^A31/i.test(code)) info.name = '空客 A320 系列';
+    if (info.name) info.name = T(info.name);
     typeCache.set(code, info);
   }
   return info;
@@ -81,7 +83,8 @@ const AIRLINES = {
 };
 export function airline(id) {
   const m = /^([A-Z]{3})\d|^([A-Z]{2})\d/.exec(id);
-  return (m && AIRLINES[m[1] || m[2]]) || null;
+  const name = m && AIRLINES[m[1] || m[2]];
+  return name ? T(name) : null;
 }
 
 // Altitude colour scale, ft -> rgb
