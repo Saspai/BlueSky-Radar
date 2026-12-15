@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+*.zip
+# Made by BlueSky when it runs
+/data/settings.cfg
+/data/cache/
+/data/output/
+/data/plugins/
+/data/scenario/ic.scn

@@ -1,0 +1,110 @@
+# BlueSky Radar
+
+**English** | [简体中文](README.zh-CN.md)
+
+An air traffic radar and simulator in your browser, built on [BlueSky](https://github.com/TUDelft-CNS-ATM/bluesky) 1.1.1, the open source air traffic simulator from TU Delft. This is an independent project, not affiliated with TU Delft. The interface is in Chinese.
+
+> For learning and simulation only. Never use it for real flight or air traffic control.
+
+![Live simulation: a real Boeing 777 was told to turn and descend, with wind barbs on the map](docs/screenshots/live-simulation.jpg)
+
+*Live simulation: a real Boeing 777 that was told to turn and descend. The card shows how far it is from its real position, and the wind it meets.*
+
+## Features
+
+- **Simulation** (仿真): run BlueSky scenarios, pause or speed them up, or generate flights that follow airways between real airline city pairs.
+- **Live simulation** (实时仿真): real aircraft enter the simulation. They follow live data until you give one an instruction; from then on BlueSky flies it.
+- **Live flights** (真实航班): watch the aircraft that are flying right now.
+- **Real wind**: Open-Meteo forecast winds, corrected in live simulation with the wind that aircraft report.
+- **Airways**: shown on the map; import your own as GeoJSON, CSV or X-Plane `awy.dat`.
+
+## Screenshots
+
+**Simulation**: a BlueSky scenario with the selected flight's route along airways and conflict warnings
+
+![Simulation mode](docs/screenshots/simulation.jpg)
+
+**Live flights**: real traffic with the flown track, altitude and speed of the selected flight
+
+![Live flights mode](docs/screenshots/live-flights.jpg)
+
+## Install with an AI assistant
+
+Paste this into an AI coding assistant that can run commands on your computer, such as Claude Code, Codex or Cursor:
+
+```text
+Download, install and run this project on my computer: https://github.com/Saspai/BlueSky-Radar
+Clone it into a new folder, read AGENTS.md in it and follow the steps there.
+Ask me before you install anything outside the project folder, such as Python.
+When it runs, give me the address to open and tell me how to stop and restart it.
+```
+
+The exact steps for the assistant are in [AGENTS.md](AGENTS.md).
+
+## Install it yourself
+
+You need a 64-bit Mac, Windows or Linux computer, an internet connection, about 1 GB of disk space and [Python](https://www.python.org/downloads/) 3.10, 3.11, 3.12 or 3.13. Newer versions do not work yet.
+
+1. Download: **Code → Download ZIP** on this page and unpack it completely, or
+
+   ```bash
+   git clone https://github.com/Saspai/BlueSky-Radar.git
+   ```
+
+2. Start it from the project folder:
+
+   | System | How to start |
+   | --- | --- |
+   | Mac | `bash start-mac.command` in a terminal |
+   | Windows | double-click `start-windows.bat` |
+   | Linux | `bash start-mac.command` in a terminal (Ubuntu may need `python3-venv` first) |
+
+3. The first start installs the components (about 200 MB) into `.venv` in the project folder. Then your browser opens <http://localhost:8642>.
+
+Close the terminal window to stop. To uninstall, delete the project folder.
+
+Options, added after the start command: `--port 8700`, `--no-browser`, `--scenario none`, `--install-only`.
+
+So far it has only been run on a Mac with Apple silicon. Windows, Linux and Intel Macs are untested.
+
+## If something goes wrong
+
+- **`Port 8642 is in use`**: it is probably already running, so open <http://localhost:8642>. Otherwise choose another port with `--port`.
+- **Installation failed**: usually the network. Start it again to retry.
+- **Start from scratch**: delete `.venv` and start again.
+
+## Good to know
+
+- US airways are from the FAA (October 2026), airways elsewhere from 2013, and airline routes from 2014.
+- Live data comes from volunteers' receivers; coverage is best in Europe and the US. Origins and destinations are looked up by callsign and can be wrong.
+- The server only accepts connections from your own computer. It requests maps, flights and weather from the services below, which can see the area you are looking at.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `start.py` | installs the components and starts the server |
+| `app/server.py` | runs BlueSky and serves the page and its API |
+| `app/twin.py`, `app/live.py` | live simulation and live flight data |
+| `app/wind.py` | wind field |
+| `app/airways.py`, `app/routes.py` | airways and airline routes |
+| `app/update_navdata.py` | downloads FAA airways and OpenFlights routes again |
+| `app/web/` | web interface |
+| `data/scenario/` | scenarios that come with BlueSky |
+| `docs/screenshots/` | screenshots on this page |
+
+## Data and software
+
+| Source | Use and licence |
+| --- | --- |
+| [BlueSky](https://github.com/TUDelft-CNS-ATM/bluesky) | simulator and scenarios, MIT, see `LICENSE-BlueSky.txt` |
+| [MapLibre GL JS](https://maplibre.org) | map library, see `app/web/vendor/LICENSE.txt` |
+| [OpenFlights](https://openflights.org/data.php) | `app/data/airline_routes.json` is derived from its data, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| FAA | US airways |
+| OpenFreeMap, OpenMapTiles, OpenStreetMap contributors, Esri | base maps |
+| [adsb.fi](https://adsb.fi), adsb.lol, OpenSky Network, adsbdb.com | live flights; adsb.fi is for personal, non-commercial use only |
+| [Open-Meteo](https://open-meteo.com) | wind, CC BY 4.0; the free API is for non-commercial use only |
+
+## Licence
+
+The code of this project is under the [MIT licence](LICENSE). Third-party software and data keep their own licences, listed above; the live flight and wind services are limited to non-commercial use.

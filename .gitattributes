@@ -1,0 +1,6 @@
+* text=auto
+*.command text eol=lf
+*.bat text eol=crlf
+app/web/vendor/** -diff linguist-vendored
+app/data/*.json -diff linguist-generated
+app/imported_airways.json -diff linguist-generated

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlueSky Radar</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-16 -16 32 32'%3E%3Cpath fill='%23ffc31f' d='M0-14 2-9V-3L14 5V8L2 4V10L6 13V15L0 13-6 15V13L-2 10V4L-14 8V5L-2-3V-9Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+<canvas id="overlay"></canvas>
+
+<header class="bar">
+  <div class="brand">BlueSky <b>Radar</b></div>
+  <div class="seg mode" role="group" aria-label="数据来源"><button data-mode="sim">仿真</button><button data-mode="twin" title="真实飞机进入仿真，改动过的按指令飞行">实时仿真</button><button data-mode="live">真实航班</button></div>
+  <div class="search">
+    <input id="search" type="search" placeholder="搜索航班、机场、航路、航路点" autocomplete="off" spellcheck="false" aria-label="搜索航班、机场或航路点">
+    <div id="results" class="results" hidden></div>
+  </div>
+  <div class="stats">
+    <span><b id="nvisible">0</b> / <span id="ntotal">0</span> 架</span>
+    <button id="conflict-pill" class="pill" data-panel="conflicts" hidden></button>
+  </div>
+</header>
+
+<aside id="detail" class="card detail" hidden aria-label="详情"></aside>
+
+<nav class="tools" aria-label="地图工具">
+  <button data-panel="layers" title="地图与图层">图层</button>
+  <button data-panel="filters" title="筛选航班">筛选</button>
+  <button data-panel="flights" title="航班列表">航班</button>
+  <button data-panel="conflicts" title="冲突告警">冲突</button>
+  <button data-panel="console" title="BlueSky 命令">命令</button>
+  <hr>
+  <button id="zoom-in" title="放大" aria-label="放大">+</button>
+  <button id="zoom-out" title="缩小" aria-label="缩小">−</button>
+  <button id="fit" title="显示全部航班">全览</button>
+</nav>
+
+<section id="panel" class="card panel" hidden></section>
+<div id="tip" class="tip" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<footer class="card sim" id="live-bar" hidden><i class="dot"></i><div class="clock"><b id="live-clock">--:--:--</b><small>UTC</small></div><div id="live-info" class="live-info">正在连接…</div></footer>
+<footer class="card sim" id="sim-bar">
+  <button id="play" class="play" aria-label="暂停"></button>
+  <div class="clock"><b id="clock">--:--:--</b><small id="date">未连接</small></div>
+  <div id="speeds" class="seg" role="group" aria-label="仿真速度"></div>
+  <i class="dot twin-only"></i><div id="twin-info" class="live-info twin-only"></div><button id="twin-area" class="twin-only" title="只仿真当前画面范围内的真实飞机，最大半径 250 海里">以画面为范围</button>
+  <button id="scenario" data-panel="scenarios" class="scenario" title="加载其他场景">场景</button>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

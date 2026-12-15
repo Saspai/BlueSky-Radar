@@ -1,0 +1,110 @@
+# BlueSky Radar
+
+[English](README.md) | **简体中文**
+
+在浏览器里使用的空中交通雷达和仿真器，基于代尔夫特理工大学（TU Delft）的开源仿真器 [BlueSky](https://github.com/TUDelft-CNS-ATM/bluesky) 1.1.1。这是独立项目，与 TU Delft 无关。
+
+> 只供学习和仿真，不能用于真实飞行或空管。
+
+![实时仿真：一架真实的波音 777 按指令转弯并下降，地图上显示风向杆](docs/screenshots/live-simulation.jpg)
+
+*实时仿真：一架真实的波音 777 收到指令后转弯并下降。卡片里显示它偏离真实位置多远，以及遇到的风。*
+
+## 功能
+
+- **仿真**：运行 BlueSky 场景，可以暂停、加速，或按航空公司航线生成沿航路飞行的航班。
+- **实时仿真**：真实飞机进入仿真。没改过的跟随实时数据，下过指令的由 BlueSky 按指令飞。
+- **真实航班**：查看此刻正在飞的飞机。
+- **真实风**：使用 Open-Meteo 预报风，实时仿真中再用飞机回传的风修正。
+- **航路**：在地图上显示航路，支持导入 GeoJSON、CSV 和 X-Plane `awy.dat`。
+
+## 运行截图
+
+**仿真**：BlueSky 场景，显示所选航班沿航路的路线和冲突预警
+
+![仿真模式](docs/screenshots/simulation.jpg)
+
+**真实航班**：真实的空中交通，显示所选航班飞过的航迹、高度和速度
+
+![真实航班模式](docs/screenshots/live-flights.jpg)
+
+## 让 AI 帮你安装
+
+把下面这段话发给能在你电脑上运行命令的 AI 编程助手，例如 Claude Code、Codex 或 Cursor：
+
+```text
+请在我的电脑上下载、安装并运行这个项目：https://github.com/Saspai/BlueSky-Radar
+把它克隆到一个新文件夹，阅读里面的 AGENTS.md，按其中的步骤操作。
+如果要在项目文件夹以外安装东西（例如 Python），请先问我。
+运行成功后，告诉我要打开的网址，以及怎样停止和重新启动。
+```
+
+给 AI 看的具体步骤在 [AGENTS.md](AGENTS.md)。
+
+## 自己安装
+
+需要 64 位的 Mac、Windows 或 Linux 电脑，能上网，约 1 GB 空间，以及 [Python](https://www.python.org/downloads/) 3.10、3.11、3.12 或 3.13。更新的版本暂时不能用。
+
+1. 下载：在本页点 **Code → Download ZIP** 并完整解压，或者运行
+
+   ```bash
+   git clone https://github.com/Saspai/BlueSky-Radar.git
+   ```
+
+2. 在项目文件夹里启动：
+
+   | 系统 | 启动方式 |
+   | --- | --- |
+   | Mac | 在终端运行 `bash start-mac.command` |
+   | Windows | 双击 `start-windows.bat` |
+   | Linux | 在终端运行 `bash start-mac.command`（Ubuntu 上可能要先装 `python3-venv`） |
+
+3. 第一次启动会把所需组件（约 200 MB）装进项目文件夹里的 `.venv`，然后浏览器会打开 <http://localhost:8642>。
+
+关闭终端窗口就会停止程序。卸载时删掉整个项目文件夹即可。
+
+可选参数，加在启动命令后面：`--port 8700`、`--no-browser`、`--scenario none`、`--install-only`。
+
+目前只在 Apple 芯片的 Mac 上实际运行过，Windows、Linux 和 Intel Mac 尚未测试。
+
+## 遇到问题
+
+- **提示 `Port 8642 is in use`**：程序多半已经在运行，直接打开 <http://localhost:8642>。如果不是，用 `--port` 换一个端口。
+- **安装失败**：多半是网络原因，重新启动会再试一次。
+- **想彻底重装**：删掉 `.venv` 再启动。
+
+## 需要知道的
+
+- 美国航路来自 FAA（2026 年 10 月），其他地区的航路是 2013 年的，航空公司航线是 2014 年的。
+- 实时数据来自志愿者的接收机，欧洲和美国最全。起降机场按航班号查询，可能有误。
+- 服务只接受本机访问。它会向下面的网站请求地图、航班和天气，这些网站会看到你所看的区域。
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `start.py` | 安装组件并启动服务 |
+| `app/server.py` | 运行 BlueSky，提供网页和接口 |
+| `app/twin.py`、`app/live.py` | 实时仿真和实时航班数据 |
+| `app/wind.py` | 风场 |
+| `app/airways.py`、`app/routes.py` | 航路和航线 |
+| `app/update_navdata.py` | 重新下载 FAA 航路和 OpenFlights 航线 |
+| `app/web/` | 网页界面 |
+| `data/scenario/` | BlueSky 自带的场景 |
+| `docs/screenshots/` | 本页的截图 |
+
+## 数据和软件来源
+
+| 来源 | 用途和许可 |
+| --- | --- |
+| [BlueSky](https://github.com/TUDelft-CNS-ATM/bluesky) | 仿真核心和场景，MIT，见 `LICENSE-BlueSky.txt` |
+| [MapLibre GL JS](https://maplibre.org) | 地图组件，见 `app/web/vendor/LICENSE.txt` |
+| [OpenFlights](https://openflights.org/data.php) | `app/data/airline_routes.json` 由其数据整理而成，[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| FAA | 美国航路 |
+| OpenFreeMap、OpenMapTiles、OpenStreetMap 贡献者、Esri | 底图 |
+| [adsb.fi](https://adsb.fi)、adsb.lol、OpenSky Network、adsbdb.com | 实时航班；adsb.fi 仅限个人非商业使用 |
+| [Open-Meteo](https://open-meteo.com) | 风，CC BY 4.0；免费接口仅限非商业使用 |
+
+## 许可
+
+本项目自己的代码使用 [MIT 许可](LICENSE)。上表中的第三方软件和数据遵循各自的许可；其中的实时航班和风数据接口仅限非商业使用。
