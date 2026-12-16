@@ -4,6 +4,7 @@ import { T, reason, lang, setLang } from './i18n.js';
 import { Planes, outline } from './planes.js';
 import { Space, inside, CEILING } from './space3d.js';
 import { FIELDS, PRESETS, TRANSITIONS, ALARMS, level, panelLevel, toPressure, transition, setPressure, tagLines, sample } from './tags.js';
+import { between, closest, crossing, HORIZON } from './ruler.js';
 import { readAirwayFile, buildNetwork, traceAirway } from './airways.js';
 
 const $ = s => document.querySelector(s);
@@ -27,7 +28,7 @@ const S = {
   airports: [], byCode: new Map(), waypoints: [], wpBox: null,
   sel: null, flight: null, airport: null, airway: null, net: null, builtin: null, imports: {}, airlines: {}, routes: null, lastFlight: null, follow: false, hover: null,
   d3: false, areas: [], areaBox: null, area: null, stack: [], sketch: null,
-  picks: new Map(), panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
+  picks: new Map(), ruler: null, lines: [], panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
 };
 
 // ----------------------------------------------------------------------- map
@@ -340,7 +341,7 @@ function draw(now) {
     const f = clamp((now - a.t0) / a.dur, 0, S.live ? 1.6 : 1);   // real data may come late: keep flying
     a.la = a.la0 + (a.tla - a.la0) * f; a.lo = a.lo0 + (a.tlo - a.lo0) * f;
     a.dir = a.dir0 + (((a.trk - a.dir0 + 540) % 360) - 180) * Math.min(1, f);
-    a.vis = a.id === S.sel || S.picks.has(a.id) || (matches(a) && !(a.ground && zoom < 9.5));
+    a.vis = a.id === S.sel || S.picks.has(a.id) || measured(a) || (matches(a) && !(a.ground && zoom < 9.5));
     if (!a.vis) continue;
     const p = project(a.la, a.lo, S.d3 ? height(a) : 0);
     if (p.off || p.x < -40 || p.y < -40 || p.x > W + 40 || p.y > H + 40) continue;
@@ -359,6 +360,7 @@ function draw(now) {
   for (const a of screen) { a.r = size0 * typeInfo(a.type, a.cat).scale * 0.42 * (solid ? nearness(a) : 1); placed.push([a.x - a.r, a.y - a.r, a.r * 2, a.r * 2]); }
   // With many aircraft this list gets long; icons only block labels when it matters
   if (placed.length > 600) placed = [];
+  drawRuler();
   drawNav(zoom);
   drawAreaNames();
   drawSketch();
@@ -372,6 +374,7 @@ function draw(now) {
   if (sel && screen.includes(sel)) drawAircraft(sel, size0 * 1.15, '#ff4d4d');
   }
   if (prefs.labels) drawLabels(zoom, sel);
+  drawReadings();
 }
 
 // ---- wind: barbs on a fixed screen grid, for one flight level
@@ -508,7 +511,7 @@ function textWidth(s, bold) {
   return w;
 }
 function drawLabels(zoom, sel) {
-  const always = a => a === sel || a === S.hover || a.own || S.picks.has(a.id) || S.conf.get(a.id)?.los || ALARMS[a.squawk];
+  const always = a => a === sel || a === S.hover || a.own || S.picks.has(a.id) || measured(a) || S.conf.get(a.id)?.los || ALARMS[a.squawk];
   const all = zoom >= 5.8 || screen.length <= 45;
   const full = zoom >= 8 || screen.length <= 20;
   const order = a => (a === sel ? 0 : a === S.hover ? 1 : S.picks.has(a.id) ? 1.2 : a.own ? 1.5 : S.conf.has(a.id) ? 2 : a.labeled ? 3 : 4);
@@ -516,12 +519,12 @@ function drawLabels(zoom, sel) {
   const keep = new Set();
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
   for (const a of list) {
-    const pick = S.picks.get(a.id), lines = full || a === sel || a === S.hover || pick ? tagLines(a, prefs.tag, v => at(v, a), selected) : [a.id];
+    const pick = S.picks.get(a.id), lines = full || a === sel || a === S.hover || pick || measured(a) ? tagLines(a, prefs.tag, v => at(v, a), selected) : [a.id];
     const w = Math.max(...lines.map((l, i) => textWidth(l, !i))) + 10, h = lines.length * 14 + 3;
     // Try four sides and keep the previous one when it is still free
     const r = a.r + 4, sides = [[r, -h / 2], [-r - w, -h / 2], [-w / 2, r], [-w / 2, -r - h]];
     const tries = a.side ? [a.side, 0, 1, 2, 3] : [0, 1, 2, 3];
-    const side = tries.find(i => free(a.x + sides[i][0], a.y + sides[i][1], w, h)) ?? (a === sel || a === S.hover || pick ? 0 : -1);
+    const side = tries.find(i => free(a.x + sides[i][0], a.y + sides[i][1], w, h)) ?? (a === sel || a === S.hover || pick || measured(a) ? 0 : -1);
     if (side < 0) continue;
     a.side = side; keep.add(a);
     const x = a.x + sides[side][0], y = a.y + sides[side][1];
@@ -625,6 +628,122 @@ $('#picks').addEventListener('click', e => {
     map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: innerWidth > 760 ? { left: detail.hidden ? 80 : cardSpace(), right: 110, top: 130, bottom: 130 } : { left: 40, right: 70, top: 110, bottom: detail.hidden ? 110 : innerHeight * 0.55 }, maxZoom: 11, duration: 800 });
   }
 });
+
+// ---- ruler: lines between two aircraft, or an aircraft and a point
+const RULER_MAX = 6, clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const pointEnd = (la, lo, name, ft) => ({ la, lo, name, ft, point: true, gs: 0, trk: 0, vs: 0, alt: 0 });
+const endName = e => e.point ? e.name : e.id;
+const measured = a => S.ruler?.from === a || S.lines.some(l => l.a === a || l.b === a);
+const heightOf = e => !S.d3 ? 0 : e.point ? (e.ft ?? groundAt(e)) : height(e);
+function setRuler(on) {
+  if (on && S.sketch) stopSketch();
+  S.ruler = on ? { from: null } : null; map.getCanvas().style.cursor = on ? 'crosshair' : '';
+  $('#measure').setAttribute('aria-pressed', on); showLines();
+}
+function rulerPoint(e) {
+  const a = hit(e.point), p = a ? null : hitAirport(e.point), { lng, lat } = e.lngLat;
+  const end = a || (p ? pointEnd(p[2], p[3], p[0], p[7]) : pointEnd(lat, lng, `${Math.abs(lat).toFixed(2)}${lat < 0 ? 'S' : 'N'} ${Math.abs(e.lngLat.wrap().lng).toFixed(2)}${e.lngLat.wrap().lng < 0 ? 'W' : 'E'}`));
+  const from = S.ruler.from;
+  if (!from) S.ruler.from = end;
+  else if (end === from || (end.point && from.point && between(end, from).nm < 0.02)) S.ruler.from = null;       // clicked again: start over
+  else {
+    S.ruler.from = null;
+    if (!S.lines.some(l => (l.a === from && l.b === end) || (l.a === end && l.b === from))) { if (S.lines.length >= RULER_MAX) S.lines.shift(); S.lines.push({ a: from, b: end }); }
+  }
+  showLines();
+}
+function clearLines() { S.lines = []; if (S.ruler) S.ruler.from = null; showLines(); }
+function checkLines() {      // an aircraft has gone
+  const here = e => e.point || S.ac.get(e.id) === e, n = S.lines.length;
+  S.lines = S.lines.filter(l => here(l.a) && here(l.b));
+  const lost = S.ruler?.from && !here(S.ruler.from); if (lost) S.ruler.from = null;
+  if (lost || n !== S.lines.length) showLines();
+}
+function showLines() {
+  const box = $('#ruler'); box.hidden = !S.ruler && !S.lines.length; S.dirty = true;
+  const hint = !S.ruler ? T('测距') : S.ruler.from ? T('从 {0} 到：点第二架飞机', esc(endName(S.ruler.from))) : T('测距：点第一架飞机，也可以点机场或地图');
+  setHtml(box, `<span>${hint}</span>${S.lines.map((l, i) => `<span class="pick" style="--c:#ffd166"><button data-line="${i}">${esc(endName(l.a))} – ${esc(endName(l.b))}</button><button data-unline="${i}" aria-label="${T('移除 {0}', esc(`${endName(l.a)} – ${endName(l.b)}`))}">×</button></span>`).join('')}${S.lines.length ? `<button data-ruler="clear">${T('清除')}</button>` : ''}${S.ruler ? `<button data-ruler="done">${T('完成')}</button>` : ''}`);
+}
+$('#measure').onclick = () => setRuler(!S.ruler);
+$('#ruler').addEventListener('click', e => {
+  const d = e.target.closest('button')?.dataset; if (!d) return;
+  if (d.unline) { S.lines.splice(+d.unline, 1); showLines(); }
+  if (d.ruler === 'clear') clearLines();
+  if (d.ruler === 'done') setRuler(false);
+  if (d.line) {
+    const { a, b } = S.lines[+d.line], lo = a.lo + ((b.lo - a.lo + 540) % 360) - 180; setFollow(false);
+    map.fitBounds([[Math.min(a.lo, lo), Math.min(a.la, b.la)], [Math.max(a.lo, lo), Math.max(a.la, b.la)]], { padding: innerWidth > 760 ? { left: 310, right: 130, top: 150, bottom: 140 } : { left: 50, right: 90, top: 130, bottom: 130 }, maxZoom: 11, duration: 800 });
+  }
+});
+// Real crews set their altitude on the local pressure; here everything is a pressure altitude
+const goalOf = a => a.point || !(a.selalt > 0) ? null : S.live || (S.twin && !a.own) ? toPressure(String(Math.round(a.selalt)), a.lat, a.lon, prefs.transition) : a.selalt;
+const flying = a => a.point ? a : { la: a.la, lo: a.lo, trk: a.trk, gs: a.ground ? 0 : a.gs, alt: a.alt, vs: a.ground ? 0 : a.vs, goal: goalOf(a) };
+function measure(l) {
+  const now = performance.now();
+  if (!l.at || now - l.at > 250) {         // the search takes a moment, the line itself moves with every picture
+    const a = flying(l.a), b = flying(l.b); l.at = now;
+    l.cpa = a.gs > 30 || b.gs > 30 ? closest(a, b) : null;
+    l.risk = !l.cpa || l.a.point || l.b.point || l.a.ground || l.b.ground ? 0 : l.cpa.nm < 5 && l.cpa.dalt < 950 ? 2 : l.cpa.nm < 10 && l.cpa.dalt < 1950 ? 1 : 0;
+  }
+  return l;
+}
+function readings(l) {
+  const { a, b, cpa } = l, d = between(a, b), back = between(b, a).bearing, deg = v => String(Math.round(v) % 360 || 360).padStart(3, '0'), planes = !a.point && !b.point;
+  const out = [`${d.nm < 100 ? d.nm.toFixed(1) : num(d.nm)} ${T('海里（单位）')}  ${deg(d.bearing)}° / ${deg(back)}°`];
+  if (planes) {
+    const dalt = Math.round((b.alt - a.alt) / 100) * 100;
+    out.push(T('高度差 {0} ft · 夹角 {1}°', `${dalt > 0 ? '↑' : dalt < 0 ? '↓' : ''}${num(Math.abs(dalt))}`, Math.round(crossing(a, b))));
+  }
+  if (!cpa) return out;
+  if (cpa.steady && cpa.t > 60 || cpa.steady && !cpa.closing) out.push(T('距离基本不变'));
+  else if (!cpa.closing) out.push(T('正在远离'));
+  else if (cpa.end) out.push(T('{0} 分钟内不会相遇', HORIZON / 60));
+  else out.push(planes ? T('{0} 后最近：{1} 海里，高差 {2} ft', clock(cpa.t), cpa.nm.toFixed(1), num(Math.round(cpa.dalt / 100) * 100)) : T('{0} 后最近：{1} 海里', clock(cpa.t), cpa.nm.toFixed(1)));
+  return out;
+}
+const RISK = () => light() ? ['#8a5a00', '#b84a00', '#c01818'] : ['#ffd166', '#ff9f43', '#ff5c5c'];
+function drawRuler() {
+  ctx.lineCap = 'round';
+  const line = (a, b, ha, hb) => {
+    const pts = greatCircle(a.la, a.lo, b.la, b.lo), n = Math.max(1, Math.ceil(12 / (pts.length - 1))), out = [];
+    for (let i = 0; i < pts.length - 1; i++) for (let k = i ? 1 : 0; k <= n; k++) { const f = k / n, g = (i + f) / (pts.length - 1); out.push(xy(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f, ha + (hb - ha) * g)); }
+    return out;
+  };
+  for (const l of S.lines) {
+    const { a, b } = l; if (a.la === undefined || b.la === undefined) continue;
+    const { cpa } = measure(l), c = RISK()[l.risk], pts = line(a, b, heightOf(a), heightOf(b));
+    path(pts); ctx.strokeStyle = 'rgba(10,14,20,.5)'; ctx.lineWidth = 4; ctx.stroke(); ctx.strokeStyle = c; ctx.lineWidth = 1.8; ctx.stroke();
+    if (cpa?.closing && !cpa.end && !cpa.steady) {      // where both are when they are closest
+      const ends = [[a, cpa.a], [b, cpa.b]].map(([from, to]) => [from, from.point ? null : line(from, to, heightOf(from), S.d3 ? to.alt : 0)]);
+      ctx.setLineDash([2, 6]); ctx.lineWidth = 1.6;
+      for (const [, p] of ends) if (p) { path(p); ctx.stroke(); const q = p.at(-1); if (!q.off) { ctx.setLineDash([]); ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, 7); ctx.fillStyle = c; ctx.fill(); ctx.setLineDash([2, 6]); } }
+      ctx.setLineDash([]);
+    }
+    for (const e of [a, b]) if (e.point) dot(e, c);
+    const seen = pts.filter(p => !p.off && p.x > 20 && p.x < W - 20 && p.y > 120 && p.y < H - 80), m = seen[seen.length >> 1]; l.box = null;
+    if (!m) continue;
+    const lines = readings(l), w = Math.max(...lines.map(t => textWidth(t, false))) + 14, h = lines.length * 15 + 5;
+    const x = clamp(m.x - w / 2, 6, Math.max(6, W - w - 6)), y = m.y - h / 2;
+    l.box = { x, y, w, h, lines, c }; placed.push([x, y, w, h]);
+  }
+  const f = S.ruler?.from;
+  if (f?.la !== undefined) {
+    const p = xy(f.la, f.lo, heightOf(f)), to = S.hover || S.ruler.mouse, c = RISK()[0];
+    if (f.point) dot(f, c); else if (!p.off) { ctx.beginPath(); ctx.arc(p.x, p.y, 16, 0, 7); ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.stroke(); }
+    if (to && !p.off) { ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(to.x, to.y); ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.setLineDash([6, 5]); ctx.stroke(); ctx.setLineDash([]); }
+  }
+}
+function dot(e, c) {
+  const q = xy(e.la, e.lo, heightOf(e)); if (q.off) return;
+  ctx.beginPath(); ctx.arc(q.x, q.y, 4.5, 0, 7); ctx.fillStyle = c; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#14181f'; ctx.stroke();
+}
+function drawReadings() {
+  ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+  for (const { box: b } of S.lines) if (b) {
+    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, 4); ctx.fillStyle = light() ? 'rgba(255,255,255,.93)' : 'rgba(17,21,28,.92)'; ctx.fill(); ctx.strokeStyle = b.c; ctx.lineWidth = 1.5; ctx.stroke();
+    b.lines.forEach((t, i) => { ctx.font = `${i ? '' : '600 '}11px ${FONT}`; ctx.fillStyle = i === b.lines.length - 1 && i ? b.c : light() ? '#14181f' : '#f1f4f8'; ctx.fillText(t, b.x + 7, b.y + 4 + i * 15); });
+  }
+}
 
 // Full track of a pinned aircraft, all in its own colour
 function drawPick(p) {
@@ -734,7 +853,7 @@ function onSnap(d) {
   S.lastSnap = now; S.snap = d;
   if (S.live) { if (d.epoch !== S.epoch) { S.epoch = d.epoch; S.simAc.clear(); S.framed = false; } S.simAc.clear(); S.trailEpoch = null; return; }
   if (d.epoch !== S.epoch) {        // another scenario was loaded
-    S.epoch = d.epoch; S.ac.clear(); clearPicks(); S.framed = !!d.twin && S.keepView; S.keepView = false; select(null);
+    S.epoch = d.epoch; S.ac.clear(); clearPicks(); clearLines(); S.framed = !!d.twin && S.keepView; S.keepView = false; select(null);
   }
   const own = new Map(d.twin?.own), q = JSON.stringify(d.twin?.qnh || []);
   if (q !== S.qnhKey) { S.qnhKey = q; setPressure(d.twin?.qnh || []); }
@@ -765,7 +884,7 @@ function onSnap(d) {
   });
   if (S.trailEpoch !== d.epoch) { S.trailEpoch = d.epoch; loadTrails(); }
   if (S.sel && !S.ac.has(S.sel)) { toast(T('{0} 已离开仿真', S.sel)); select(null); }
-  growPicks();
+  growPicks(); checkLines();
   if (!S.framed && d.twin) { S.framed = true; frameArea(d.twin); }
   if (!S.framed && d.id.length) { S.framed = true; frameTraffic(); }
   S.dirty = true;
@@ -1605,7 +1724,7 @@ function spaceClick(d) {
   if (d.view3) set3d(d.view3 === '1');
   if (d.vex) { prefs.vex = +d.vex; savePrefs(); for (const a of S.ac.values()) a.gkey = null; dressGround(); showAreas(); renderPanel(true); }
   if (d.cam) { const [p, b] = d.cam.split(','); map.easeTo(d.cam === 'north' ? { bearing: 0 } : { pitch: p ? +p : map.getPitch(), bearing: map.getBearing() + +b, duration: 700 }); }
-  if (d.sketch === 'new') { S.sketch = { p: [], n: '', lo: '', hi: '' }; map.getCanvas().style.cursor = 'crosshair'; renderPanel(true); panel.querySelector('.sketch')?.scrollIntoView({ block: 'end' }); }
+  if (d.sketch === 'new') { if (S.ruler) setRuler(false); S.sketch = { p: [], n: '', lo: '', hi: '' }; map.getCanvas().style.cursor = 'crosshair'; renderPanel(true); panel.querySelector('.sketch')?.scrollIntoView({ block: 'end' }); }
   if (d.sketch === 'undo') { S.sketch.p.splice(-2); S.dirty = true; renderPanel(true); }
   if (d.sketch === 'stop') stopSketch();
   if (d.sketch === 'done') finishSketch();
@@ -1630,6 +1749,7 @@ const hitAirway = pt => prefs.airways && map.getLayer('airways') &&
 const hitAirport = pt => airportHits.find(h => Math.hypot(h[0] - pt.x, h[1] - pt.y) < 10)?.[2];
 map.on('click', e => {
   if (S.sketch) return sketchPoint(e.lngLat);
+  if (S.ruler) return rulerPoint(e);
   const a = hit(e.point), more = e.originalEvent.shiftKey || e.originalEvent.metaKey;
   if (more) { if (a) addPick(a.id); return; }
   if (a) return select(a.id);
@@ -1644,7 +1764,7 @@ map.on('click', e => {
 // Drag with Shift: all aircraft in the box
 map.boxZoom.disable();
 map.on('mousedown', e => {
-  if (!e.originalEvent.shiftKey || e.originalEvent.button || S.sketch) return;
+  if (!e.originalEvent.shiftKey || e.originalEvent.button || S.sketch || S.ruler) return;
   e.preventDefault();                         // the map stays where it is
   const box = $('#box'), p = e.point;
   const area = q => [Math.min(p.x, q.clientX), Math.min(p.y, q.clientY), Math.abs(q.clientX - p.x), Math.abs(q.clientY - p.y)];
@@ -1660,8 +1780,8 @@ map.on('mousedown', e => {
 });
 map.on('mousemove', e => {
   const a = hit(e.point), p = a ? null : hitAirport(e.point), tip = $('#tip');
-  S.hover = a; S.dirty = true;
-  map.getCanvas().style.cursor = a || p ? 'pointer' : '';
+  S.hover = a; S.dirty = true; if (S.ruler) S.ruler.mouse = e.point;
+  map.getCanvas().style.cursor = S.ruler || S.sketch ? 'crosshair' : a || p ? 'pointer' : '';
   tip.hidden = !(a && a.id !== S.sel) && !p;
   if (tip.hidden) return;
   tip.innerHTML = a ? `<b>${esc(a.id)}</b> ${esc(typeInfo(a.type, a.cat).name || a.type)}<br><small>${a.ground ? T('地面') : at(a.alt, a)} · ${Math.round(a.gs)} kt${a.squawk ? ` · ${esc(a.squawk)}` : ''}${a.orig || a.dest ? ` · ${esc(a.orig || '?')} → ${esc(a.dest || '?')}` : ''}</small>`
@@ -1669,7 +1789,7 @@ map.on('mousemove', e => {
   tip.style.left = `${Math.min(e.point.x + 18, W - tip.offsetWidth - 8)}px`;
   tip.style.top = `${Math.min(e.point.y + 18, H - tip.offsetHeight - 8)}px`;
 });
-map.on('mouseout', () => { S.hover = null; $('#tip').hidden = true; });
+map.on('mouseout', () => { S.hover = null; if (S.ruler) S.ruler.mouse = null; $('#tip').hidden = true; });
 map.on('dragstart', () => setFollow(false));
 
 async function loadWaypoints() {
@@ -1687,6 +1807,8 @@ addEventListener('keydown', e => {
   if (e.target.matches('input, select')) return;
   if (e.key === '/') { e.preventDefault(); $('#search').focus(); }
   if (e.key === 'Escape' && S.sketch) return stopSketch();
+  if (e.key === 'Escape' && S.ruler) { if (S.ruler.from) { S.ruler.from = null; return showLines(); } return setRuler(false); }
+  if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey) return setRuler(!S.ruler);
   if (e.key === 'Escape') S.panel ? openPanel(S.panel) : S.sel || S.airport || S.airway || S.area ? select(null) : clearPicks();
   if (e.key === ' ' && !S.live && !S.twin && !e.target.matches('button')) { e.preventDefault(); $('#play').click(); }
 });
@@ -1723,7 +1845,7 @@ function setArea() {
 $('#twin-area').onclick = async () => { if (await setArea()) toast(areaCapped ? T('范围最大为 250 海里，已取画面中心') : T('仿真范围已更新')); };
 function setMode(live) {
   if (live === S.live) return;
-  select(null); clearPicks();
+  select(null); clearPicks(); clearLines();
   if (['conflicts', 'console', 'scenarios'].includes(S.panel)) openPanel(S.panel);
   S.live = prefs.live = live; savePrefs();
   if (live) { S.simAc = S.ac; S.ac = new Map(); S.conf = new Map(); } else { S.ac = S.simAc; S.simAc = null; }
@@ -1803,7 +1925,7 @@ function onLive(d) {
   }
   for (const [id, a] of S.ac) if (time - a.seen > (d.every > 10 ? 200 : 75)) S.ac.delete(id);
   if (S.sel && !S.ac.has(S.sel)) { toast(T('{0} 的信号已丢失', S.sel)); select(null); }
-  growPicks();
+  growPicks(); checkLines();
   S.dirty = true;
   $('#ntotal').textContent = S.ac.size;
   setHtml($('#live-info'), `${T('数据：')}<a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.source)}</a><small>${d.every > 10 ? T('每分钟更新，放大后更快') : T('每 {0} 秒更新', d.every)}</small>`);

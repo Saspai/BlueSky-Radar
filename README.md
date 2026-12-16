@@ -20,6 +20,7 @@ An air traffic radar and simulator in your browser, built on [BlueSky](https://g
 - **3D airspace**: real terrain, airspaces as volumes between their floor and ceiling, and aircraft, trails and wind at their own height. Click an airspace for a side view and the aircraft inside, or draw your own.
 - **Aircraft that look like their type**: icons are built from each type's real size, wings and engine layout. In 3D they are solid models that bank in turns and pitch with climbs and descents.
 - **Several tracks at once**: click aircraft with Shift or ⌘, or drag a box with Shift, to show the tracks of up to 12 aircraft.
+- **Measuring**: click **Measure** (or press M) and then two aircraft. The line shows distance, true bearing, altitude difference, the angle between the tracks, and when and how close they will pass at their present speed and track. Airports and points on the map work too.
 - **Your own labels**: choose what they show and on which line in **Layers → Edit labels**, such as origin and destination, ASSR code, altitude and speed.
 - **Movable flight card**: drag it by its title; double-click the title to put it back.
 - **Standard altitudes**: FL350 above the transition altitude, and A090 below it, corrected with the local QNH.
@@ -106,7 +107,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | `app/airways.py`, `app/routes.py` | airways and airline routes |
 | `app/airspace.py` | airspace data; run it on its own to rebuild `app/data/airspace_index.json` |
 | `app/update_navdata.py` | downloads FAA airways and OpenFlights routes again |
-| `app/web/` | web interface; its texts in both languages are in `i18n.js`, the 3D airspaces in `space3d.js`, the aircraft shapes in `planes.js`, altitudes and labels in `tags.js` |
+| `app/web/` | web interface; its texts in both languages are in `i18n.js`, the 3D airspaces in `space3d.js`, the aircraft shapes in `planes.js`, altitudes and labels in `tags.js`, the measuring in `ruler.js` |
 | `data/scenario/` | scenarios that come with BlueSky |
 | `docs/screenshots/` | screenshots on this page |
 

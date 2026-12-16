@@ -197,7 +197,8 @@ body.twin #play, body.twin #speeds, body.twin #scenario { display: none; }
 .detail .note { font-size: 11px; padding-inline: 10px; }
 .detail .alert, .detail .progress { margin-inline: 10px; }
 @media (min-width: 761px) { .detail .head { cursor: grab; touch-action: none; user-select: none; } .detail.dragging .head { cursor: grabbing; } }
-.picks { position: fixed; z-index: 3; top: 62px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 900px); min-width: 280px; display: flex; gap: 6px; align-items: center; padding: 6px 10px; overflow-x: auto; white-space: nowrap; }
+.tops { position: fixed; z-index: 3; top: 62px; left: 50%; transform: translateX(-50%); max-width: max(460px, calc(100vw - 900px)); display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+.picks { max-width: 100%; pointer-events: auto; display: flex; gap: 6px; align-items: center; padding: 6px 10px; overflow-x: auto; white-space: nowrap; }
 .picks button { padding: 4px 8px; }
 .pick { display: flex; flex: none; border-radius: 6px; background: var(--c); color: #14181f; }
 .pick button, .pick button:hover { background: none; font-weight: 600; }
@@ -210,5 +211,6 @@ body.twin #play, body.twin #speeds, body.twin #scenario { display: none; }
 .tag-fields label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .tag-fields label small { margin-left: 8px; }
 .tag-fields select { padding: 3px 6px; }
-@media (max-width: 1250px) { .picks { max-width: calc(100vw - 180px); } body:has(#detail:not([hidden], .moved)) .picks { left: 290px; transform: none; max-width: calc(100vw - 374px); } }
-@media (max-width: 760px) { .picks, body:has(#detail:not([hidden], .moved)) .picks { left: 8px; transform: none; min-width: 0; max-width: calc(100vw - 84px); } }
+@media (max-width: 1250px) { .tops { max-width: calc(100vw - 180px); } body:has(#detail:not([hidden], .moved)) .tops { justify-items: start; left: 290px; transform: none; max-width: calc(100vw - 374px); } }
+@media (max-width: 760px) { .tops, body:has(#detail:not([hidden], .moved)) .tops { justify-items: start; left: 8px; transform: none; max-width: calc(100vw - 84px); } }
+@media (max-width: 760px) { #ruler > span:first-child { white-space: normal; min-width: 120px; } }

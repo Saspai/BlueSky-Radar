@@ -34,6 +34,7 @@
   <button data-panel="conflicts" title="冲突告警">冲突</button>
   <button data-panel="console" title="BlueSky 命令">命令</button>
   <button data-panel="space" title="空域与 3D">空域</button>
+  <button id="measure" title="测量距离、方位和相遇时间（M）" aria-pressed="false">测距</button>
   <button id="b3d" title="切换 3D 视图" aria-pressed="false">3D</button>
   <hr>
   <button id="zoom-in" title="放大" aria-label="放大">+</button>
@@ -42,7 +43,7 @@
   <button id="lang" title="切换到英文"><span lang="en">EN</span></button>
 </nav>
 
-<div id="picks" class="card picks" hidden></div>
+<div class="tops"><div id="ruler" class="card picks" hidden></div><div id="picks" class="card picks" hidden></div></div>
 <div id="box" class="box" hidden></div>
 <section id="panel" class="card panel" hidden></section>
 <div id="tip" class="tip" hidden></div>

@@ -84,6 +84,12 @@ const EN = {
   '最多同时显示 {0} 架的航迹': 'Up to {0} tracks can be shown at once', '框内有 {0} 架，最多同时显示 {1} 架的航迹': '{0} aircraft in the box. Up to {1} tracks can be shown at once.',
   '按住 Shift 或 ⌘ 点击飞机，可同时显示多条航迹；按住 Shift 拖动可框选。': 'Hold Shift or ⌘ and click aircraft to show several tracks. Drag with Shift to choose all in a box.',
 
+  // ruler
+  '测距': 'Measure', '测量距离、方位和相遇时间（M）': 'Measure distance, bearing and closest approach (M)',
+  '测距：点第一架飞机，也可以点机场或地图': 'Measure: click the first aircraft, an airport or the map', '从 {0} 到：点第二架飞机': 'From {0} to: click the second aircraft',
+  '海里（单位）': 'nm', '高度差 {0} ft · 夹角 {1}°': 'Altitude {0} ft · tracks {1}°', '正在远离': 'Moving apart', '距离基本不变': 'Distance stays about the same',
+  '{0} 分钟内不会相遇': 'No closest point within {0} min', '{0} 后最近：{1} 海里，高差 {2} ft': 'Closest in {0}: {1} nm, {2} ft', '{0} 后最近：{1} 海里': 'Closest in {0}: {1} nm',
+
   // labels and altitudes
   '自定义标牌…': 'Edit labels…', '标牌与高度': 'Labels and altitude', '简洁': 'Short', '标准': 'Standard', '完整': 'Full', '隐藏': 'Hidden', '第 {0} 行': 'Line {0}',
   '每项内容放在第几行；航班号总在第 1 行': 'Line for each item. The callsign is always on line 1.',
@@ -231,7 +237,7 @@ export function setLang(l) { localStorage.setItem('radar-lang', l); location.rel
 const words = lang === 'en' ? EN : ZH;
 export function T(text, ...args) {
   // A note in brackets at the end tells apart words that differ in English only
-  let s = words[text] ?? (lang === 'zh' ? String(text).replace(/（(?:单个|单条|按钮|条|指令)）$/, '') : text);
+  let s = words[text] ?? (lang === 'zh' ? String(text).replace(/（(?:单个|单条|按钮|条|指令|单位)）$/, '') : text);
   return String(s).replace(/\{(\d)(?:\|([^|}]*)\|([^}]*))?\}/g, (m, i, one, many) => one === undefined ? args[i] ?? m : String(args[i]) === '1' ? one : many);
 }
 // Errors from the server can start with their Python class
