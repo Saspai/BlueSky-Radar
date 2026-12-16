@@ -3,7 +3,7 @@
 Only the area shown on the map is requested, and only while a browser asks for
 it. All services are free for personal, non-commercial use:
   adsb.fi      aircraft within 250 nm of a point (1 request per second)
-  adsb.lol     the same as a fallback, and the track of a single flight
+  adsb.lol     the same as a fallback (500 requests per day), and the track of a single flight
   OpenSky      the whole world, for a zoomed-out map (400 credits per day)
   adsbdb.com   origin and destination that belong to a callsign
 """
@@ -17,10 +17,11 @@ import urllib.parse
 import urllib.request
 
 AGENT = 'bluesky-radar/1.0'
-NEAR_TTL = 2.5          # [s] between updates of the same area
+NEAR_TTL = {'adsb.fi': 2.5, 'adsb.lol': 10.0}       # [s] between updates of the same area
 WORLD_TTL = 60.0        # [s] one world request costs 4 of the 400 daily credits
 MAX_RADIUS = 250        # [nm] limit of the services
 DETAIL_TTL = 120.0
+PAUSE = 10, 300         # [s] a source is not used after an error: the first time, and at most
 
 SOURCES = {
     'adsb.fi': 'https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}',
@@ -58,6 +59,7 @@ class LiveFeed:
         self.near = (None, 0.0, None)       # area, time, result
         self.world = (0.0, None)
         self.blocked = {}                   # source -> time until which it is not used
+        self.failed = {}                    # source -> errors since it last worked
         self.types = {}                     # hex -> (type, registration); OpenSky has neither
         self.details = {}
 
@@ -79,9 +81,8 @@ class LiveFeed:
             return dict(result, wait=round(time.time() - fetched, 1))
 
     def get_near(self, area):
-        if self.near[0] == area and time.time() - self.near[1] < NEAR_TTL:
+        if self.near[0] == area and time.time() - self.near[1] < NEAR_TTL[self.near[2]['source']]:
             return self.near[2]
-        problem = None
         for name, url in SOURCES.items():
             if self.blocked.get(name, 0) > time.time():
                 continue
@@ -90,16 +91,25 @@ class LiveFeed:
             try:
                 data = get_json(url.format(lat=area[0], lon=area[1], r=area[2]))
             except (OSError, ValueError) as e:
-                problem = e
-                limited = isinstance(e, urllib.error.HTTPError) and e.code in (403, 429)
-                self.blocked[name] = time.time() + (300 if limited else 20)
+                self.pause(name, e)
                 continue
+            self.failed.pop(name, None)
             rows = [self.from_readsb(a) for a in data.get('ac') or data.get('aircraft') or []]
-            result = dict(source=name, link=LINKS[name], every=3, ac=[a for a in rows if a])
+            result = dict(source=name, link=LINKS[name], every=3 if name == 'adsb.fi' else 10, ac=[a for a in rows if a])
             self.near = (area, time.time(), result)
             return result
-        print(f'Live data: {problem or "all sources are paused"}')
         raise LiveError('实时数据源暂时无法访问，稍后会自动重试')
+
+    def pause(self, name, error):
+        """Wait longer after every error in a row, or as long as the service asks for."""
+        n = self.failed[name] = self.failed.get(name, 0) + 1
+        wait = min(PAUSE[1], PAUSE[0] * 2 ** min(n - 1, 8))
+        if isinstance(error, urllib.error.HTTPError):
+            asked = (error.headers or {}).get('Retry-After') or ''
+            if asked.isdigit():
+                wait = min(PAUSE[1], max(wait, int(asked)))
+        self.blocked[name] = time.time() + wait
+        print(f'{time.strftime("%H:%M:%S")} Live data: {name}: {error}, next try in {wait} s')
 
     def from_readsb(self, a):
         # Category C: airport vehicles and obstacles
