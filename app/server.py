@@ -26,6 +26,7 @@ import numpy as np
 # would pick the slow Python geo functions when loaded before bs.init().
 import bluesky as bs
 
+from airspace import Airspaces
 from airways import Planner
 from live import LiveError, LiveFeed
 from routes import Routes
@@ -109,6 +110,8 @@ class Radar:
         bs.net.send = self.on_sim_message
         self.scenarios = self.list_scenarios()
         self.airports = self.airport_table()
+        db = bs.navdb
+        Handler.airspaces.set_airports(db.aptlat, db.aptlon, np.asarray(db.aptelev, float) / ft)
         fixes, legs = self.airway_table()
         self.airways = dumps(dict(fixes=fixes, legs=legs))
         self.planner = Planner(fixes, legs)
@@ -290,7 +293,10 @@ class Radar:
         out = []
         for name, shape in areafilter.basic_shapes.items():
             raw = shape.raw
-            out.append(dict(name=name, kind=raw['shape'],
+            # Areas without limits are flat
+            top, bottom = getattr(shape, 'top', 1e9), getattr(shape, 'bottom', -1e9)
+            levels = [round(max(0.0, float(v)) / ft) for v in (bottom, top)] if 0 < top < 1e8 else None
+            out.append(dict(name=name, kind=raw['shape'], levels=levels,
                             coords=[float(c) for c in raw['coordinates']]))
         return out
 
@@ -546,6 +552,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     radar: Radar = None
     live = LiveFeed()
+    airspaces = Airspaces()
     hosts = ()
 
     def log_message(self, *args):
@@ -609,6 +616,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r'~?[0-9a-f]{6}', code) or not re.fullmatch(r'[A-Z0-9]{0,8}', call):
                     raise ValueError
                 return self.reply(dumps(self.live.detail(code, call)))
+            if url.path == '/api/airspace':
+                box = [float(query[k]) for k in ('s', 'w', 'n', 'e')]
+                if not (-90 <= box[0] < box[2] <= 90 and -540 <= box[1] < box[3] <= 540 and box[3] - box[1] <= 120):
+                    raise ValueError
+                return self.reply(dumps(self.airspaces.query(
+                    box, set(query.get('k', '').split(',')), float(query.get('min', 0)))))
             if url.path == '/api/wind':
                 return self.reply(dumps(radar.wind.grid()))
             if url.path == '/api/trails':

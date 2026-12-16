@@ -1,6 +1,7 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
 import { SHAPES, typeInfo, airline, altColor, ALT_GRADIENT, esc, titleCase } from './data.js';
 import { T, reason, lang, setLang } from './i18n.js';
+import { Space, inside, CEILING } from './space3d.js';
 import { readAirwayFile, buildNetwork, traceAirway } from './airways.js';
 
 const $ = s => document.querySelector(s);
@@ -10,7 +11,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ------------------------------------------------------------------ settings
 const prefs = Object.assign({
-  base: 'dark', color: 'alt', labels: true, airports: true, waypoints: false, airways: true, live: false, awLevel: 'all', trail: 5, windFl: 340, shapes: true, vectors: false,
+  base: 'dark', color: 'alt', labels: true, airports: true, waypoints: false, airways: true, live: false, awLevel: 'all', trail: 5, windFl: 340, d3: false, vex: 5, air2: false, air3: true, airKinds: ['ctr', 'tma', 'special', 'own'], airLow: 0, airHigh: 660, shapes: true, vectors: false,
 }, JSON.parse(localStorage.getItem('radar') || '{}'));
 const savePrefs = () => localStorage.setItem('radar', JSON.stringify(prefs));
 const NO_FILTER = { altMin: 0, altMax: 600, gsMin: 0, gsMax: 700, text: '', type: '', airport: '', phase: '' };
@@ -20,6 +21,7 @@ const S = {
   snap: null, ac: new Map(), simAc: null, live: false, twin: false, keepView: false, liveAt: 0, epoch: null, view: null, framed: false,
   airports: [], byCode: new Map(), waypoints: [], wpBox: null,
   sel: null, flight: null, airport: null, airway: null, net: null, builtin: null, imports: {}, airlines: {}, routes: null, lastFlight: null, follow: false, hover: null,
+  d3: false, areas: [], areaBox: null, area: null, stack: [], sketch: null,
   panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
 };
 
@@ -39,12 +41,13 @@ const SATELLITE = {
 
 const map = new maplibregl.Map({
   container: 'map', style: BLANK, center: [4.76, 52.31], zoom: 6.5, minZoom: 1.5, maxZoom: 17,
-  fadeDuration: 100, dragRotate: false, pitchWithRotate: false, attributionControl: { compact: true },
+  fadeDuration: 100, maxPitch: 80, attributionControl: { compact: true },
   localIdeographFontFamily: '"PingFang SC", "Microsoft YaHei", sans-serif',
   ...(lang === 'zh' && { locale: { 'Map.Title': '地图', 'AttributionControl.ToggleAttribution': '显示或隐藏地图来源', 'ScaleControl.NauticalMiles': '海里' } }),
 });
-map.touchZoomRotate.disableRotation();
-map.keyboard.disableRotation();
+const turnable = on => { for (const h of [map.dragRotate, map.touchPitch]) on ? h.enable() : h.disable(); for (const h of [map.touchZoomRotate, map.keyboard]) on ? h.enableRotation() : h.disableRotation(); };
+turnable(false);
+const space = new Space(map);
 map.addControl(new maplibregl.ScaleControl({ unit: 'nautical' }), 'bottom-left');
 
 async function setBase(name) {
@@ -85,13 +88,14 @@ function addAirwayLayers() {
   if (!S.net || map.getSource('airways')) return;
   const color = ['case', ['==', ['get', 'src'], 1], light() ? '#b4168f' : '#ff7ad9', light() ? '#6b7785' : '#8794a6'];
   map.addSource('airways', { type: 'geojson', data: S.net.geojson, tolerance: 0.2 });
+  const under = map.getLayer('space') ? 'space' : undefined;
   map.addLayer({ id: 'airways', type: 'line', source: 'airways', minzoom: 4, paint: {
     'line-color': color, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 4, 0.12, 7, 0.28, 9, 0.5],
     'line-width': ['case', ['==', ['get', 'src'], 1], 2, 1],
-  } });
+  } }, under);
   if (map.getStyle().glyphs) map.addLayer({ id: 'airway-names', type: 'symbol', source: 'airways', minzoom: 7.5,
     layout: { 'symbol-placement': 'line-center', 'text-field': ['get', 'names'], 'text-size': 10, 'text-font': ['Noto Sans Regular'] },
-    paint: { 'text-color': color, 'text-halo-color': light() ? '#fff' : '#141b24', 'text-halo-width': 1.5 } });
+    paint: { 'text-color': color, 'text-halo-color': light() ? '#fff' : '#141b24', 'text-halo-width': 1.5 } }, under);
   styleAirways();
 }
 function styleAirways() {
@@ -100,7 +104,7 @@ function styleAirways() {
     map.setFilter(id, awFilter());
   }
 }
-map.on('style.load', addAirwayLayers);
+map.on('style.load', () => { dressGround(); addAirwayLayers(); if (!map.getLayer('space')) map.addLayer(space.layer()); });
 async function loadAirways() {
   try {
     const get = url => fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
@@ -200,7 +204,7 @@ function sprite(shape, color, size) {
 // Longitude nearest to the map centre, so traffic stays visible across 180°
 let centerLng = 0;
 const near = lon => lon + 360 * Math.round((centerLng - lon) / 360);
-const project = (lat, lon) => map.project([near(lon), clamp(lat, -85, 85)]);
+const project = (lat, lon, alt = 0) => S.d3 && space.matrix ? space.project(lat, near(lon), alt, W, H) : map.project([near(lon), clamp(lat, -85, 85)]);
 
 function matches(a) {
   const f = filter;
@@ -220,7 +224,8 @@ const filtering = () => Object.keys(NO_FILTER).some(k => filter[k] !== NO_FILTER
 
 function path(points) {
   ctx.beginPath();
-  points.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+  let gap = true;                              // points behind the camera in 3D
+  for (const p of points) { if (!p.off) gap ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); gap = !!p.off; }
 }
 
 // Great-circle points between two positions
@@ -252,7 +257,7 @@ const TRAILS = { 0: T('不显示'), 2: T('2 分'), 5: T('5 分'), 15: T('15 分'
 const TRAIL_STEP = 5;                         // simulated seconds between two points
 const mercX = lon => lon / 360 + 0.5;
 const mercY = lat => 0.5 - Math.log(Math.tan(Math.PI / 4 + clamp(lat, -85, 85) * Math.PI / 360)) / (2 * Math.PI);
-const trailPoint = (lat, lon, alt, t) => ({ x: mercX(lon), y: mercY(lat), lat, color: altColor(alt), t });
+const trailPoint = (lat, lon, alt, t) => ({ x: mercX(lon), y: mercY(lat), lat, lon, alt, color: altColor(alt), t });
 
 function extendTrail(a, simt) {
   const last = a.trail.at(-1);
@@ -272,6 +277,7 @@ async function loadTrails() {
   S.dirty = true;
 }
 function drawTrails() {
+  if (S.d3) return drawTrails3();
   const minutes = +prefs.trail; if (!minutes || !(S.snap || S.live)) return;
   const size = 512 * 2 ** map.getZoom(), c = map.getCenter();
   const left = mercX(c.lng) * size - W / 2, top = mercY(c.lat) * size - H / 2;
@@ -314,6 +320,7 @@ let shown = 0;
 
 function draw(now) {
   centerLng = map.getCenter().lng;
+  if (S.d3 && space.matrix) space.aim(map.getCenter().lat, centerLng);
   const zoom = map.getZoom();
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -330,11 +337,12 @@ function draw(now) {
     a.dir = a.dir0 + (((a.trk - a.dir0 + 540) % 360) - 180) * Math.min(1, f);
     a.vis = a.id === S.sel || (matches(a) && !(a.ground && zoom < 9.5));
     if (!a.vis) continue;
-    const p = project(a.la, a.lo);
-    if (p.x < -40 || p.y < -40 || p.x > W + 40 || p.y > H + 40) continue;
-    a.x = p.x; a.y = p.y; screen.push(a);
+    const p = project(a.la, a.lo, S.d3 ? height(a) : 0);
+    if (p.off || p.x < -40 || p.y < -40 || p.x > W + 40 || p.y > H + 40) continue;
+    a.x = p.x; a.y = p.y; a.w = p.w; screen.push(a);
     if (p.x >= 0 && p.x <= W && p.y >= 52 && p.y <= H) shown++;
   }
+  if (S.d3) { screen.sort((a, b) => b.w - a.w); drawStalks(); }
   const sel = S.ac.get(S.sel);
   if (sel) drawFlightPath(sel);
   drawTrails();
@@ -346,6 +354,8 @@ function draw(now) {
   // With many aircraft this list gets long; icons only block labels when it matters
   if (placed.length > 600) placed = [];
   drawNav(zoom);
+  drawAreaNames();
+  drawSketch();
 
   drawGhosts(size0);
   for (const a of screen) {
@@ -380,6 +390,7 @@ function windAt(alt, lat, lon) {
   return [n, e];
 }
 function drawWind() {
+  if (S.d3) return drawWind3();
   if (S.live || !S.snap?.wind?.ready || !+prefs.windFl || S.wind?.epoch !== S.epoch) return;
   const step = 84, size = 512 * 2 ** map.getZoom(), c = map.getCenter(), alt = prefs.windFl * 100;
   const cx = mercX(c.lng) * size, cy = mercY(c.lat) * size;
@@ -389,9 +400,14 @@ function drawWind() {
     const lon = ((x - W / 2 + cx) / size - 0.5) * 360;
     const lat = Math.atan(Math.exp((0.5 - (y - H / 2 + cy) / size) * 2 * Math.PI)) * 360 / Math.PI - 90;
     const v = windAt(alt, lat, lon); if (!v) continue;
+    ctx.save(); ctx.translate(x, y); barb(v, lat); ctx.restore();
+  }
+  ctx.restore();
+}
+function barb(v, lat) {
     let kt = Math.round(Math.hypot(v[0], v[1]) / 5) * 5;
-    if (kt < 5) { ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.stroke(); continue; }
-    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(-v[1], -v[0]));       // shaft points to where the wind comes from
+    if (kt < 5) { ctx.beginPath(); ctx.arc(0, 0, 3, 0, 7); ctx.stroke(); return; }
+    ctx.rotate(Math.atan2(-v[1], -v[0]));       // shaft points to where the wind comes from
     const flip = lat < 0 ? -1 : 1;                                              // feathers are on the left in the south
     ctx.beginPath(); ctx.moveTo(0, 12); ctx.lineTo(0, -14);
     let h = -14;
@@ -399,9 +415,7 @@ function drawWind() {
     if (h === -14 && kt < 10) h += 4;
     for (; kt >= 10; kt -= 10) { ctx.moveTo(0, h); ctx.lineTo(9 * flip, h - 4); h += 4; }
     if (kt >= 5) { ctx.moveTo(0, h); ctx.lineTo(5 * flip, h - 2); }
-    ctx.stroke(); ctx.restore();
-  }
-  ctx.restore();
+    ctx.stroke();
 }
 
 // Area whose real traffic is simulated
@@ -419,7 +433,7 @@ function drawGhosts(size0) {
   const grey = light() ? '#5f6b7a' : '#aab4c2';
   for (const a of S.ac.values()) {
     if (!a.real || !a.vis || S.live) continue;
-    const p = xy(a.real[0], a.real[1]), q = xy(a.la, a.lo);
+    const p = xy(a.real[0], a.real[1], a.real[2]), q = xy(a.la, a.lo, height(a));
     if (Math.hypot(p.x - q.x, p.y - q.y) < 4) continue;
     const info = typeInfo(a.type), size = Math.round(size0 * info.scale * 0.85), px = size + 8;
     ctx.globalAlpha = 0.75; ctx.strokeStyle = grey; ctx.lineWidth = 1.2; ctx.setLineDash([3, 4]);
@@ -433,12 +447,14 @@ function drawAircraft(a, size0, color) {
   const info = typeInfo(a.type), size = Math.round(size0 * info.scale);
   if (prefs.vectors && a.gs > 0) {   // predicted position in one minute
     const d = a.gs / 60 / 60, r = a.trk * Math.PI / 180;
-    const p = project(a.la + d * Math.cos(r), a.lo + d * Math.sin(r) / Math.cos(a.la * Math.PI / 180));
+    const p = project(a.la + d * Math.cos(r), a.lo + d * Math.sin(r) / Math.cos(a.la * Math.PI / 180), Math.max(0, a.alt + a.vs));
     ctx.strokeStyle = color; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(p.x, p.y); ctx.stroke();
   }
   const img = sprite(info.shape, color, size), px = size + 8;
-  ctx.save(); ctx.translate(a.x, a.y); ctx.rotate(a.dir * Math.PI / 180);
+  ctx.save(); ctx.translate(a.x, a.y);
+  if (S.d3) { const z = nearness(a); ctx.transform(...space.plane(a.la, near(a.lo), height(a), W, H), 0, 0); ctx.scale(z, z); }
+  ctx.rotate(a.dir * Math.PI / 180);
   ctx.drawImage(img, -px / 2, -px / 2, px, px);
   ctx.restore();
 }
@@ -476,17 +492,18 @@ function drawLabels(zoom, sel) {
 function drawFlightPath(a) {
   const f = S.flight;
   if (!f || f.id !== a.id) return;
-  const trail = f.trail.map(p => ({ ...xy(p[0], p[1]), alt: p[2] }));
-  trail.push({ ...xy(a.la, a.lo), alt: a.alt });
+  const trail = f.trail.map(p => ({ ...xy(p[0], p[1], p[2]), alt: p[2] }));
+  trail.push({ ...xy(a.la, a.lo, height(a)), alt: a.alt });
+  drawCurtain(a, f);
   ctx.lineCap = 'round';
   path(trail); ctx.strokeStyle = 'rgba(10,14,20,.55)'; ctx.lineWidth = 6; ctx.stroke();
   // Join points with the same colour into one stroke
   ctx.lineWidth = 3;
   for (let i = 1; i < trail.length;) {
     const color = altColor(trail[i].alt);
-    ctx.beginPath(); ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
-    while (i < trail.length && altColor(trail[i].alt) === color) { ctx.lineTo(trail[i].x, trail[i].y); i++; }
-    ctx.strokeStyle = color; ctx.stroke();
+    const part = [trail[i - 1]];
+    while (i < trail.length && altColor(trail[i].alt) === color) part.push(trail[i++]);
+    path(part); ctx.strokeStyle = color; ctx.stroke();
   }
   // Remaining route
   const wps = f.route.wps.slice(Math.max(0, f.route.active));
@@ -495,23 +512,24 @@ function drawFlightPath(a) {
   const line = [];
   for (const w of wps) { line.push(...greatCircle(prev[0], prev[1], w.lat, w.lon)); prev = [w.lat, w.lon]; }
   ctx.setLineDash([2, 7]); ctx.lineWidth = 2.5; ctx.strokeStyle = light() ? '#20507f' : '#dfe8f3';
-  path(line.map(p => xy(p[0], p[1]))); ctx.stroke(); ctx.setLineDash([]);
+  const levels = profile(a, line);
+  path(line.map((p, i) => xy(p[0], p[1], levels[i]))); ctx.stroke(); ctx.setLineDash([]);
   ctx.font = `11px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   wps.forEach((w, i) => {
-    const p = xy(w.lat, w.lon);
+    const p = xy(w.lat, w.lon, levels.at(w)); if (p.off) return;
     ctx.beginPath(); ctx.arc(p.x, p.y, i ? 3.5 : 5, 0, 7);
     ctx.fillStyle = i ? '#fff' : '#ffc31f'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#14181f'; ctx.stroke();
     text(w.name, p.x + 9, p.y, light() ? '#14283d' : '#fff', light() ? '#ffffffcc' : '#10151ccc');
   });
 }
-const xy = (lat, lon) => { const p = project(lat, lon); return { x: p.x, y: p.y }; };
+const xy = (lat, lon, alt) => { const p = project(lat, lon, alt); return { x: p.x, y: p.y, off: p.off }; };
 
 function drawConflicts(zoom) {
   if (!S.snap || S.live) return;
   for (const [i, j, t, , los] of S.snap.conflicts) {
     const a = S.ac.get(i), b = S.ac.get(j);
     if (!a?.vis || !b?.vis) continue;
-    const p = xy(a.la, a.lo), q = xy(b.la, b.lo);
+    const p = xy(a.la, a.lo, height(a)), q = xy(b.la, b.lo, height(b)); if (p.off || q.off) continue;
     ctx.strokeStyle = los ? '#ff5c5c' : '#ff9f43'; ctx.lineWidth = los ? 2.5 : 1.5;
     ctx.setLineDash(los ? [] : [5, 5]);
     ctx.globalAlpha = los || t < 60 || i === S.sel || j === S.sel ? 1 : t < 150 ? 0.6 : 0.28;  // distant warnings fade
@@ -523,8 +541,8 @@ function drawConflicts(zoom) {
 }
 
 function drawNav(zoom) {
-  const b = map.getBounds(), s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
-  const inside = (la, lo) => la >= s && la <= n && near(lo) >= w && near(lo) <= e;
+  const b = viewBox(), s = b.getSouth(), n = b.getNorth(), w = b.getWest(), e = b.getEast();
+  const within = (la, lo) => la >= s && la <= n && near(lo) >= w && near(lo) <= e;
   const ink = light() ? '#1d4e89' : '#8ec5ff', halo = light() ? '#ffffffd0' : '#0d1218d0';
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const used = S.sel && S.flight ? [S.flight.orig, S.flight.dest] : [];
@@ -533,8 +551,8 @@ function drawNav(zoom) {
     ctx.font = `600 11px ${FONT}`;
     for (const p of S.airports) {
       const sel = p[0] === S.airport || used.includes(p[0]);
-      if (!sel && (!prefs.airports || p[4] > level) || !inside(p[2], p[3])) continue;
-      const q = xy(p[2], p[3]), r = sel ? 6 : p[4] === 1 ? 4.5 : 3.5;
+      if (!sel && (!prefs.airports || p[4] > level) || !within(p[2], p[3])) continue;
+      const q = xy(p[2], p[3], p[7]), r = sel ? 6 : p[4] === 1 ? 4.5 : 3.5;
       ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, 7);
       ctx.fillStyle = sel ? '#ffc31f' : halo; ctx.fill();
       ctx.lineWidth = 2; ctx.strokeStyle = sel ? '#14181f' : ink; ctx.stroke();
@@ -549,7 +567,7 @@ function drawNav(zoom) {
     ctx.font = `10px ${FONT}`;
     const c = light() ? '#55617a' : '#9fb0c4';
     for (const [name, kind, la, lo] of S.waypoints) {
-      if (zoom < 9 && kind === 'FIX' || !inside(la, lo)) continue;
+      if (zoom < 9 && kind === 'FIX' || !within(la, lo)) continue;
       const q = xy(la, lo);
       ctx.beginPath(); ctx.moveTo(q.x, q.y - 4); ctx.lineTo(q.x + 4, q.y + 3); ctx.lineTo(q.x - 4, q.y + 3); ctx.closePath();
       ctx.strokeStyle = c; ctx.lineWidth = 1.2; ctx.stroke();
@@ -589,11 +607,13 @@ function frame(now) {
       map.setCenter(map.unproject(p));
     }
   }
-  if (moving || S.dirty || map.isMoving()) { S.dirty = false; draw(now); }
+  // In 3D a moving map calls draw() itself, right after it was painted
+  if ((moving || S.dirty || map.isMoving()) && !(S.d3 && map.isMoving())) { S.dirty = false; draw(now); }
   if (shown !== lastShown) { lastShown = shown; $('#nvisible').textContent = shown; }
   requestAnimationFrame(frame);
 }
 map.on('move', () => { S.dirty = true; });
+map.on('render', () => { if (S.d3) draw(performance.now()); });
 
 // ----------------------------------------------------------------- live data
 function onSnap(d) {
@@ -634,6 +654,7 @@ function onSnap(d) {
   S.dirty = true;
   if (d.wind.on !== S.windOn || d.wind.ready !== S.windReady) { S.windOn = d.wind.on; S.windReady = d.wind.ready; if (S.panel === 'layers') renderPanel(true); }
   loadWind();
+  const key = JSON.stringify(d.shapes); if (key !== S.shapeKey) { S.shapeKey = key; showAreas(); }
   renderBar();
 }
 
@@ -785,11 +806,12 @@ addEventListener('click', e => {
 });
 
 // -------------------------------------------------------------------- panels
-const TITLES = { layers: T('地图与图层'), filters: T('筛选航班'), flights: T('航班'), conflicts: T('冲突告警'), console: T('BlueSky 命令'), scenarios: T('加载场景') };
+const TITLES = { space: T('空域与 3D'), layers: T('地图与图层'), filters: T('筛选航班'), flights: T('航班'), conflicts: T('冲突告警'), console: T('BlueSky 命令'), scenarios: T('加载场景') };
 const check = (key, label) => `<label class="check"><input type="checkbox" data-pref="${key}" ${prefs[key] ? 'checked' : ''}>${label}</label>`;
 let sortKey = 'id';
 
 const VIEWS = {
+  space: () => spacePanel(),
   layers: () => `<div class="pad">
     <div class="field"><small>${T('底图')}</small><div class="basemaps">${Object.entries(BASES).map(([k, v]) => `<button data-base="${k}" aria-pressed="${prefs.base === k}">${v}</button>`).join('')}</div></div>
     <div class="field"><small>${T('飞机颜色')}</small><div class="basemaps"><button data-color="alt" aria-pressed="${prefs.color === 'alt'}">${T('按高度')}</button><button data-color="plain" aria-pressed="${prefs.color !== 'alt'}">${T('统一黄色')}</button></div></div>
@@ -877,6 +899,7 @@ for (const b of document.querySelectorAll('[data-panel]')) b.addEventListener('c
 panel.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
+  spaceClick(d);
   if (d.base) { setBase(d.base); renderPanel(true); }
   if (d.color) { prefs.color = d.color; savePrefs(); S.dirty = true; renderPanel(true); }
   if (d.populate) populate(+d.populate);
@@ -906,6 +929,7 @@ panel.addEventListener('click', e => {
 });
 panel.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
+  spaceInput(t);
   if (d.pref) { prefs[d.pref] = t.checked; savePrefs(); S.dirty = true; loadWaypoints(); styleAirways(); }
   if ('autoroute' in d) control('autoroute', t.checked);
   if ('wind' in d) control('wind', t.checked);
@@ -941,7 +965,7 @@ async function loadFlight() {
 }
 function select(id, pan = false) {
   const a = id && S.ac.get(id);
-  S.sel = a ? id : null; if (a && !S.live) S.lastFlight = id; S.airport = null; S.airway = null; S.follow = false; S.dirty = true;
+  S.sel = a ? id : null; if (a && !S.live) S.lastFlight = id; S.airport = null; S.airway = null; S.follow = false; S.dirty = true; if (S.area) { S.area = null; showAreas(); }
   detail.hidden = !a;
   if (!a) { S.flight = null; return; }
   if (S.flight?.id !== id) S.flight = null;
@@ -996,7 +1020,7 @@ function renderFlight() {
     + cell(T('地速'), `${Math.round(a.gs)} kt`, T('{0} 公里/时', num(a.gs * 1.852)))
     + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, f ? T('航向 {0}°', String(f.hdg % 360).padStart(3, '0')) : '')
     + cell(T('指示空速'), f ? `${f.cas} kt` : '…', f ? T('马赫 {0}', f.mach.toFixed(2)) : '')
-    + (f?.wind ? cell(T('风'), `${String(f.wind[0]).padStart(3, '0')}° / ${f.wind[1]} kt`, Math.abs(f.wind[2]) < 3 ? T('侧风') : T(f.wind[2] > 0 ? '顺风 {0} kt' : '逆风 {0} kt', Math.abs(f.wind[2]))) + cell(T('真空速'), `${f.tas} kt`, T('地速 {0} kt', Math.round(a.gs))) : '')
+    + airCell(a) + (f?.wind ? cell(T('风'), `${String(f.wind[0]).padStart(3, '0')}° / ${f.wind[1]} kt`, Math.abs(f.wind[2]) < 3 ? T('侧风') : T(f.wind[2] > 0 ? '顺风 {0} kt' : '逆风 {0} kt', Math.abs(f.wind[2]))) + cell(T('真空速'), `${f.tas} kt`, T('地速 {0} kt', Math.round(a.gs))) : '')
     + cell(T('指令高度'), f ? `${num(f.selalt)} ft` : '…', f ? (t && !t.own ? T('真实数据') : f.lnav ? T('沿航路飞行') : T('按航向飞行')) : ''));
   if (!f) return;
   drawChart(f.trail);
@@ -1048,7 +1072,7 @@ async function depart(orig, dest) {
   toast(res.ok ? T('{0} 已从 {1} 起飞，前往 {2}', d.id, orig, dest) : T('操作失败：{0}', reason(d.error)), !res.ok);
 }
 async function populate(count) {
-  const b = map.getBounds();
+  const b = viewBox();
   const body = { count, s: Math.max(-90, b.getSouth()), n: Math.min(90, b.getNorth()), w: b.getWest(), e: Math.min(b.getEast(), b.getWest() + 359.9) };
   const res = await fetch('/api/populate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const d = await res.json();
@@ -1059,7 +1083,8 @@ function drawRoutes() {
   ctx.lineWidth = 1.2; ctx.strokeStyle = light() ? 'rgba(160,90,0,.5)' : 'rgba(255,195,31,.42)';
   for (const [d] of S.routes) {
     const q = S.byCode.get(d); if (!q) continue;
-    path(greatCircle(p[2], near(p[3]), q[2], q[3]).map(c => map.project([c[1], clamp(c[0], -85, 85)]))); ctx.stroke();
+    path(greatCircle(p[2], near(p[3]), q[2], q[3])
+      .map(c => xy(c[0], c[1]))); ctx.stroke();
   }
 }
 function renderAirport() {
@@ -1116,6 +1141,322 @@ detail.addEventListener('submit', async e => {
   if (await command(cmd)) { i.value = ''; toast(T('已发送：{0}', cmd)); loadFlight(); }
 });
 
+const nmWide = z => W * (2 * Math.PI * 6378137 / 512 / 1852) * Math.cos(map.getCenter().lat * Math.PI / 180) / 2 ** z;     // width of the screen
+// ------------------------------------------------------------ airspaces and 3D
+const KINDS = {
+  ctr: [T('塔台管制区'), '#4fc3f7', '#0277bd'], tma: [T('进近、终端区'), '#66d978', '#1b7f3b'], cta: [T('区域管制区'), '#b39dff', '#5b3fa8'],
+  special: [T('禁区、限制区、危险区'), '#ff6b6b', '#c01818'], other: [T('其他（跳伞、滑翔、无线电区等）'), '#ffca28', '#8a6400'], fir: [T('飞行情报区'), '#a3b4c8', '#465466'],
+  own: [T('自建空域'), '#ff7ad9', '#a8107c'], scen: [T('场景区域'), '#6f9ccc', '#2f5d90'],
+};
+const TYPE_NAMES = { CTR: T('管制地带'), TMA: T('终端管制区'), CTA: T('管制区'), ACCSEC: T('区域管制扇区'), ATZ: T('机场交通地带'), MATZ: T('军用机场交通地带'), FIR: T('飞行情报区'), P: T('禁区'), R: T('限制区'), Q: T('危险区'),
+  TSA: T('临时隔离区'), TRA: T('临时保留区'), MTA: T('军事训练区'), WARNING: T('警告区'), ALERT: T('警戒区'), RMZ: T('无线电强制区'), TMZ: T('应答机强制区'), GSEC: T('滑翔区'), ASRA: T('航空运动区'), FIS: T('飞行情报服务扇区'), OFR: T('飞越限制区'), OWN: T('自建空域'), SCEN: T('场景区域') };
+const airOn = () => S.d3 ? prefs.air3 : prefs.air2;
+const areaColor = k => KINDS[k][light() ? 2 : 1];
+const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const ownAreas = () => JSON.parse(localStorage.getItem('radar-areas') || '[]');
+const flLabel = (ft, raw) => ft === 0 || /^GND/.test(raw || '') ? T('地面') : raw === 'UNL' ? T('未设上限') : raw || (ft >= 10000 ? `FL${String(Math.round(ft / 100)).padStart(3, '0')}` : `${num(ft)}ft`);
+
+// Part of the world around the centre: getBounds() reaches to the horizon in 3D
+function viewBox() {
+  const b = map.getBounds(); if (!S.d3) return b;
+  const c = map.getCenter(), dy = Math.max(nmWide(map.getZoom()) * 0.8, 5) / 60, dx = dy / Math.cos(c.lat * Math.PI / 180);
+  return new maplibregl.LngLatBounds([Math.max(b.getWest(), c.lng - dx), Math.max(b.getSouth(), c.lat - dy, -85)], [Math.min(b.getEast(), c.lng + dx), Math.min(b.getNorth(), c.lat + dy, 85)]);
+}
+
+// ---- terrain
+function dressGround() {
+  const on = S.d3;
+  for (const id of ['dem', 'dem2']) if (on && !map.getSource(id)) map.addSource(id, { type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 12,
+    tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], attribution: '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' });
+  map.setTerrain(on ? { source: 'dem', exaggeration: prefs.vex } : null);
+  if (on && !map.getLayer('hills') && prefs.base !== 'satellite') {
+    const first = map.getStyle().layers.find(l => l.type === 'symbol' || l.id === 'airways' || l.id === 'space')?.id;
+    map.addLayer({ id: 'hills', type: 'hillshade', source: 'dem2', paint: { 'hillshade-exaggeration': 0.35, 'hillshade-shadow-color': light() ? '#5a6472' : '#05080d', 'hillshade-highlight-color': light() ? '#ffffff' : '#51617a', 'hillshade-accent-color': '#000000' } }, first);
+  } else if (!on && map.getLayer('hills')) map.removeLayer('hills');
+  map.setSky(on ? (light() ? { 'sky-color': '#7db5e8', 'horizon-color': '#e6f0f8', 'fog-color': '#e6f0f8' }
+    : { 'sky-color': '#0a1422', 'horizon-color': '#33475f', 'fog-color': '#1a2431' }) : undefined);
+  space.k = on ? prefs.vex : 0;
+}
+function set3d(on, view) {
+  if (on === S.d3) return;
+  prefs.d3 = on; savePrefs(); $('#b3d').setAttribute('aria-pressed', on);
+  const enter = () => { S.d3 = on; if (map.isStyleLoaded() || map.getLayer('space')) dressGround(); turnable(on); space.matrix = null; showAreas(); loadAreas(); S.dirty = true; renderPanel(true); };
+  if (on) { enter(); map.easeTo({ pitch: 62, bearing: -18, duration: 1400, zoom: Math.max(map.getZoom(), 6.6), ...view }); }
+  else {
+    turnable(false); S.leaving = true;
+    map.easeTo({ pitch: 0, bearing: 0, duration: 900 });
+    map.once('moveend', () => { S.leaving = false; if (prefs.d3) return; if (map.getPitch() || map.getBearing()) map.jumpTo({ pitch: 0, bearing: 0 }); enter(); });
+  }
+}
+$('#b3d').onclick = () => { if (!S.leaving) set3d(!S.d3); };
+
+// Terrain height below an aircraft, ft
+function groundAt(a) {
+  const key = `${a.la.toFixed(2)},${a.lo.toFixed(2)}`;
+  if (a.gkey !== key || a.gwait) {
+    const v = map.queryTerrainElevation([a.lo, a.la]);
+    a.gkey = key; a.gwait = v === null; a.gnd = v === null ? 0 : Math.max(0, v / prefs.vex / 0.3048);
+  }
+  return a.gnd;
+}
+const height = a => S.d3 ? (a.ground ? groundAt(a) : a.alt) : 0;
+const nearness = a => clamp(space.center / a.w, 0.55, 1.7);
+
+// Vertical line from every aircraft to the ground below it
+function drawStalks() {
+  const groups = new Map();
+  for (const a of screen) {
+    if (a.ground) continue;
+    const q = project(a.la, a.lo, Math.min(a.alt, groundAt(a))); if (q.off) continue;
+    const c = a.id === S.sel ? '#ff4d4d' : light() ? '#33445a' : '#b8c6d8', p = groups.get(c) || new Path2D(); groups.set(c, p);
+    p.moveTo(a.x, a.y); p.lineTo(q.x, q.y); p.moveTo(q.x + 2, q.y); p.ellipse(q.x, q.y, 2, 1.2, 0, 0, 7);
+  }
+  ctx.lineWidth = 1; ctx.globalAlpha = 0.5; for (const [c, p] of groups) { ctx.strokeStyle = c; ctx.stroke(p); } ctx.globalAlpha = 1;
+}
+function drawTrails3() {
+  const minutes = +prefs.trail; if (!minutes || !(S.snap || S.live) || !space.matrix) return;
+  const now = S.live ? Date.now() / 1000 : S.snap.simt, period = minutes * 60, start = now - period, strokes = new Map();
+  for (const a of screen) {
+    if (a.id === S.sel) continue;
+    const t = a.trail, step = Math.max(1, Math.ceil(t.length / 90));
+    let prev = a;
+    for (let i = t.length - 1; i >= 0 && t[i].t >= start; i -= step) {
+      const p = project(t[i].lat, t[i].lon, t[i].alt); if (p.off) break;
+      if (Math.abs(p.x - prev.x) + Math.abs(p.y - prev.y) < 1.5) continue;
+      const age = Math.min(3, Math.floor((now - t[i].t) / period * 4)), key = prefs.color === 'alt' ? t[i].color : '#ffc31f';
+      let set = strokes.get(key); if (!set) strokes.set(key, set = []);
+      const line = set[age] ||= new Path2D();
+      line.moveTo(prev.x, prev.y); line.lineTo(p.x, p.y);
+      prev = p;
+    }
+  }
+  ctx.lineWidth = 2; ctx.lineCap = 'butt';
+  for (const [c, set] of strokes) set.forEach((line, age) => { ctx.globalAlpha = [0.85, 0.62, 0.4, 0.2][age]; ctx.strokeStyle = c; ctx.stroke(line); });
+  ctx.globalAlpha = 1;
+}
+// Wall between the flown track of the selected flight and the ground
+function drawCurtain(a, f) {
+  if (!S.d3) return;
+  const pts = [...f.trail, [a.la, a.lo, height(a)]], step = Math.ceil(pts.length / 150);
+  ctx.fillStyle = '#ffc31f'; ctx.globalAlpha = 0.16; ctx.beginPath();
+  for (let i = pts.length - 1; i > 0; i -= step) {
+    const p = pts[i], q = pts[Math.max(0, i - step)], c = [xy(p[0], p[1], p[2]), xy(q[0], q[1], q[2]), xy(q[0], q[1], 0), xy(p[0], p[1], 0)];
+    if (c.some(v => v.off)) continue;
+    c.forEach((v, j) => j ? ctx.lineTo(v.x, v.y) : ctx.moveTo(v.x, v.y)); ctx.closePath();
+  }
+  ctx.fill(); ctx.globalAlpha = 1;
+}
+// Expected height along the remaining route: to the instructed level, then a 3 degree descent
+function profile(a, line) {
+  const out = line.map(() => 0); out.at = () => 0; if (!S.d3) return out;
+  const p = S.byCode.get(a.dest), goal = (S.live ? a.selalt : S.flight?.id === a.id && S.flight.selalt) || a.alt, dist = [0];
+  for (let i = 1; i < line.length; i++) dist.push(dist[i - 1] + distNm(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]));
+  const end = p && line.length ? dist.at(-1) : Infinity;
+  for (let i = 0; i < line.length; i++) {
+    const change = Math.min(Math.abs(goal - a.alt), dist[i] * 250), level = a.alt + Math.sign(goal - a.alt) * change;
+    out[i] = Math.max(0, Math.min(level, p ? p[7] + (end - dist[i]) * 318 : level));
+  }
+  out.at = w => out[line.findIndex(q => Math.abs(q[0] - w.lat) < 1e-6 && Math.abs(((q[1] - w.lon + 540) % 360) - 180) < 1e-6)] ?? a.alt;
+  return out;
+}
+function drawWind3() {
+  if (S.live || !S.snap?.wind?.ready || !+prefs.windFl || S.wind?.epoch !== S.epoch || !space.matrix) return;
+  const step = 90 / (512 * 2 ** Math.round(map.getZoom())), c = map.getCenter(), cx = Math.round(mercX(c.lng) / step), cy = Math.round(mercY(c.lat) / step), alt = prefs.windFl * 100;
+  ctx.strokeStyle = ctx.fillStyle = light() ? '#2b6f77' : '#63b8c2'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+  for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) {
+    const lon = ((cx + i) * step - 0.5) * 360, lat = Math.atan(Math.exp((0.5 - (cy + j) * step) * 2 * Math.PI)) * 360 / Math.PI - 90;
+    if (!(Math.abs(lat) < 84)) continue;
+    const p = project(lat, lon, alt), v = !p.off && p.x > -20 && p.y > 0 && p.x < W + 20 && p.y < H && windAt(alt, lat, lon); if (!v) continue;
+    const z = nearness(p);
+    ctx.save(); ctx.globalAlpha = 0.6; ctx.translate(p.x, p.y); ctx.transform(...space.plane(lat, near(lon), alt, W, H), 0, 0); ctx.scale(z, z); barb(v, lat); ctx.restore();
+  }
+}
+
+// ---- airspaces
+let areaTimer = 0, areaSeq = 0;
+async function loadAreas() {
+  clearTimeout(areaTimer);
+  const zoom = map.getZoom(), kinds = prefs.airKinds.filter(k => k !== 'own');
+  if (!airOn() || zoom < 4.3 || !kinds.length) { if (S.areas.length || S.areaBox) { S.areas = []; S.areaBox = null; showAreas(); } S.areaNote = airOn() && zoom < 4.3 ? T('放大地图后显示空域') : ''; renderSpaceNote(); return; }
+  const b = viewBox(), [s, w, n, e] = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()], key = kinds.join(), old = S.areaBox;
+  if (old && !old.wait && old.key === key && Math.abs(old.zoom - zoom) < 0.8 && s >= old.s && w >= old.w && n <= old.n && e <= old.e) return;
+  const dy = (n - s) * 0.35, dx = Math.min(30, (e - w) * 0.35), seq = ++areaSeq;
+  const box = { s: Math.max(-90, s - dy), w: Math.max(-540, w - dx), n: Math.min(90, n + dy), e: Math.min(540, e + dx, w - dx + 119) };
+  try {
+    const q = new URLSearchParams({ ...box, k: key, min: ((e - w) / 130).toFixed(4) });
+    const res = await fetch(`/api/airspace?${q}`), d = await res.json();
+    if (seq !== areaSeq) return;
+    if (!res.ok) throw new Error(d.error);
+    S.areas = d.areas; S.areaBox = { ...box, key, zoom, wait: d.wait.length > 0 };
+    S.areaNote = d.wait.length ? T('正在下载 {0} 的空域数据…', d.wait.join(T('、'))) : d.failed.length ? T('{0} 的空域数据下载失败，稍后重试', d.failed.join(T('、'))) : d.total > d.areas.length ? T('这里有 {0} 个空域，显示最大的 {1} 个', num(d.total), d.areas.length) : '';
+    showAreas();
+    if (d.wait.length || d.failed.length) areaTimer = setTimeout(() => { S.areaBox = null; loadAreas(); }, d.wait.length ? 1500 : 60000);
+  } catch { S.areaNote = T('空域数据暂时无法读取'); }
+  renderSpaceNote();
+}
+function visibleAreas() {
+  const out = airOn() ? [...S.areas, ...(prefs.airKinds.includes('own') ? ownAreas() : [])].filter(a => a.hi > prefs.airLow * 100 && (prefs.airHigh >= 660 || a.lo < prefs.airHigh * 100)) : [];
+  if (S.d3 && prefs.shapes && !S.live) for (const sh of S.snap?.shapes || []) {        // areas of the scenario, when they have limits
+    if (!sh.levels || sh.kind === 'LINE') continue;
+    const c = sh.coords, p = [];
+    if (sh.kind === 'BOX') p.push(c[1], c[0], c[3], c[0], c[3], c[2], c[1], c[2]);
+    else if (sh.kind === 'CIRCLE') for (let i = 0; i < 64; i++) { const t = i * Math.PI / 32, r = c[2] / 60; p.push(c[1] + r * Math.sin(t) / Math.cos(c[0] * Math.PI / 180), c[0] + r * Math.cos(t)); }
+    else for (let i = 0; i + 1 < c.length; i += 2) p.push(c[i + 1], c[i]);
+    out.push({ id: `scen-${sh.name}-${sh.coords.join()}`, n: sh.name, k: 'scen', t: 'SCEN', c: '', lo: sh.levels[0], hi: sh.levels[1], a: 1e4, p });
+  }
+  return out;
+}
+// Limits given above ground (AGL) need the terrain, which only the 3D view has
+const isAGL = t => /AGL/.test(t || '');
+function aboveGround(a) {
+  if (!isAGL(a.l) && !isAGL(a.h)) return;
+  a.lo0 ??= a.lo; a.hi0 ??= a.hi;
+  const v = S.d3 ? map.queryTerrainElevation([(a.b[1] + a.b[3]) / 2, (a.b[0] + a.b[2]) / 2]) : 0;
+  if (v === null) return;
+  const g = Math.max(0, v / prefs.vex / 0.3048);
+  a.lo = a.lo0 + (isAGL(a.l) ? g : 0); a.hi = Math.max(a.lo + 50, a.hi0 + (isAGL(a.h) ? g : 0));
+}
+map.on('idle', () => {
+  if (S.d3 && S.shownAreas?.some(a => { if (a.lo0 === undefined) return false; const was = a.hi + a.lo; aboveGround(a); return Math.abs(a.hi + a.lo - was) > 100; })) showAreas();
+});
+function showAreas() {
+  const list = visibleAreas();
+  for (const a of list) {
+    if (!a.b) { const lo = a.p.filter((v, i) => i % 2 === 0), la = a.p.filter((v, i) => i % 2); a.b = [Math.min(...la), Math.min(...lo), Math.max(...la), Math.max(...lo)]; }
+    aboveGround(a);
+    a.rgb = rgb(areaColor(a.k)); a.hot = a.id === S.area?.id;
+  }
+  list.sort((a, b) => a.hot - b.hot);
+  S.shownAreas = list; space.k = S.d3 ? prefs.vex : 0; space.set(list); S.dirty = true; renderSpaceNote();
+}
+const wrapTo = (lon, b) => lon + 360 * Math.round(((b[1] + b[3]) / 2 - lon) / 360);
+const areasAt = (lat, lon) => (S.shownAreas || []).filter(a => lat >= a.b[0] && lat <= a.b[2] && inside(a.p, wrapTo(lon, a.b), lat));
+function areasAtPointer(e) {
+  if (S.d3) return space.pick(e.point.x, e.point.y, W, H);
+  return areasAt(e.lngLat.lat, e.lngLat.lng).sort((a, b) => a.a - b.a);
+}
+function drawAreaNames() {
+  if (!airOn() || !S.shownAreas) return;
+  ctx.font = `11px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  const halo = light() ? '#ffffffd0' : '#0d1218d0';
+  let left = 45;
+  for (const a of [...S.shownAreas].reverse()) {
+    if (!left) break;
+    const top = Math.min(a.hi, CEILING), p = project((a.b[0] + a.b[2]) / 2, (a.b[1] + a.b[3]) / 2, top), q = project((a.b[0] + a.b[2]) / 2, a.b[3], top), r = project((a.b[0] + a.b[2]) / 2, a.b[1], top);
+    if (p.off || q.off || r.off || p.x < 0 || p.x > W || p.y < 60 || p.y > H) continue;
+    const name = a.n, limits = `${flLabel(a.lo, a.l)} – ${flLabel(a.hi, a.h)}`, w = Math.max(name.length, limits.length) * 6.6 + 6;
+    if (!a.hot && (Math.hypot(q.x - r.x, q.y - r.y) < w * 0.9 || !free(p.x - w / 2, p.y - 14, w, 28))) continue;
+    placed.push([p.x - w / 2, p.y - 14, w, 28]); left--;
+    const c = areaColor(a.k);
+    text(name, p.x, p.y - 7, c, halo); text(limits, p.x, p.y + 7, c, halo);
+  }
+  ctx.textAlign = 'left';
+}
+
+// ---- details of one airspace, with a section through everything at that spot
+function selectArea(a, found, spot) {
+  select(null); S.area = a; detail.hidden = false;
+  const at = !S.d3 || !inside(a.p, wrapTo(spot.lng, a.b), spot.lat) ? null : [spot.lat, spot.lng];
+  const here = at ? areasAt(...at) : found;
+  S.stack = [...new Set([a, ...found, ...here])].sort((p, q) => p.lo - q.lo || p.hi - q.hi).slice(0, 14);
+  showAreas();
+  const top = Math.max(5000, ...S.stack.map(s => Math.min(s.hi, CEILING))), lanes = [];
+  const blocks = S.stack.map(s => {
+    const hi = Math.min(s.hi, CEILING); let i = lanes.findIndex(l => l <= s.lo); if (i < 0) i = lanes.push(0) - 1; lanes[i] = hi;
+    return [s, i, hi];
+  });
+  const kind = [TYPE_NAMES[a.t] || a.t, a.c && T('{0} 类', a.c)].filter(Boolean).join(' · ');
+  detail.innerHTML = `
+    <div class="head"><div><h2>${esc(a.n || T('未命名空域'))}</h2>${esc(kind === 'NONE' ? KINDS[a.k][0] : kind.replace('NONE', KINDS[a.k][0]))}</div><button class="x" data-act="close" aria-label="${T('关闭')}">×</button></div>
+    <div class="grid"><div><small>${T('下限')}</small><b>${esc(flLabel(a.lo, a.l))}</b><small>${T('约 {0} 米', num((a.lo0 ?? a.lo) * 0.3048))}</small></div><div><small>${T('上限')}</small><b>${esc(flLabel(a.hi, a.h))}</b><small>${a.hi >= 99000 ? '' : T('约 {0} 米', num((a.hi0 ?? a.hi) * 0.3048))}</small></div></div>
+    <div class="actions" style="padding-top:12px"><button data-act="area-fit">${T('查看全貌')}</button>${S.d3 ? '' : `<button data-act="area-3d">${T('3D 查看')}</button>`}${a.k === 'own' ? `<button data-act="area-del" class="danger">${T('删除')}</button>` : ''}</div>
+    <h3>${T('此处的空域剖面')}</h3><div class="section">${[0, 0.25, 0.5, 0.75, 1].map(f => `<i style="bottom:${f * 100}%">${f ? `FL${String(Math.round(top * f / 100)).padStart(3, '0')}` : T('地面')}</i>`).join('')}<div>${blocks.map(([s, i, hi]) => `<button data-area="${esc(s.id)}" title="${esc(`${s.n} ${flLabel(s.lo, s.l)} – ${flLabel(s.hi, s.h)}`)}" class="${s === a ? 'sel' : ''}" style="--c:${areaColor(s.k)};left:${i / lanes.length * 100}%;width:calc(${100 / lanes.length}% - 2px);bottom:${s.lo / top * 100}%;height:${Math.max(2.5, (hi - s.lo) / top * 100)}%"><span>${esc(s.n)}</span></button>`).join('')}</div></div>
+    <div id="d-inside"></div>
+    <div class="note" style="padding-top:8px">${a.k === 'own' || a.k === 'scen' ? '' : T('空域数据：openAIP（CC BY-NC 4.0），不可用于真实飞行')}</div>`;
+  renderArea();
+}
+function renderArea() {
+  const a = S.area; if (!a || pointerDown) return;
+  const list = [...S.ac.values()].filter(x => !x.ground && x.alt >= a.lo && x.alt <= a.hi && x.lat >= a.b[0] && x.lat <= a.b[2] && inside(a.p, wrapTo(x.lon, a.b), x.lat)).sort((x, y) => y.alt - x.alt);
+  setHtml($('#d-inside'), `<h3>${T('空域内的飞机（{0}）', list.length)}</h3>${list.slice(0, 40).map(x => `<button class="row" data-flight="${esc(x.id)}"><span>${esc(x.id)}<small>${esc(flightSub(x))}</small></span><span class="num">${num(x.alt)} ft<small>${Math.round(x.gs)} kt</small></span></button>`).join('') || `<div class="empty">${T('目前没有飞机')}</div>`}`);
+}
+function airCell(a) {
+  if (!airOn() || a.ground) return '';
+  const list = areasAt(a.lat, a.lon).filter(s => a.alt >= s.lo && a.alt <= s.hi).sort((p, q) => p.a - q.a);
+  return `<div class="wide-cell"><small>${T('所在空域')}</small><b>${list.length ? esc(list.slice(0, 3).map(s => s.n).join(T('、'))) : T('不在已显示的空域内')}</b><small>${list.length > 3 ? T('另有 {0} 个', list.length - 3) : ''}</small></div>`;
+}
+function fitArea(a) {
+  const b = a.b, span = Math.max(b[2] - b[0], (b[3] - b[1]) * Math.cos(b[0] * Math.PI / 180)) * 60;
+  map.easeTo({ center: [(b[1] + b[3]) / 2, (b[0] + b[2]) / 2], zoom: clamp(Math.log2(nmWide(0) / Math.max(4, span * 2.4)), 4.5, 13), duration: 900 });
+}
+detail.addEventListener('click', e => {
+  const id = e.target.closest('[data-area]')?.dataset.area, act = e.target.closest('[data-act]')?.dataset.act;
+  if (id) { const s = S.stack.find(x => x.id === id), st = S.stack; if (s) { const c = [(s.b[0] + s.b[2]) / 2, (s.b[1] + s.b[3]) / 2]; selectArea(s, st, { lat: c[0], lng: c[1] }); } }
+  if (!S.area) return;
+  if (act === 'area-fit') fitArea(S.area);
+  if (act === 'area-3d') { const a = S.area, st = S.stack; prefs.air3 = true; set3d(true); selectArea(a, st, { lat: 0, lng: 0 }); fitArea(a); }
+  if (act === 'area-del') { localStorage.setItem('radar-areas', JSON.stringify(ownAreas().filter(a => a.id !== S.area.id))); select(null); showAreas(); renderPanel(true); toast(T('已删除自建空域')); }
+});
+
+// ---- own airspaces
+function sketchPoint(p) { S.sketch.p.push(+p.lng.toFixed(5), +p.lat.toFixed(5)); S.dirty = true; const at = panel.querySelector('.body')?.scrollTop; renderPanel(true); if (at) panel.querySelector('.body').scrollTop = at; }
+function stopSketch() { S.sketch = null; map.getCanvas().style.cursor = ''; S.dirty = true; renderPanel(true); }
+function drawSketch() {
+  const k = S.sketch; if (!k) return;
+  const pts = []; for (let i = 0; i < k.p.length; i += 2) pts.push(xy(k.p[i + 1], k.p[i], S.d3 ? Math.max(0, map.queryTerrainElevation([k.p[i], k.p[i + 1]]) / prefs.vex / 0.3048 || 0) : 0));
+  const c = areaColor('own'); path(pts); if (pts.length > 2 && !pts.some(p => p.off)) { ctx.closePath(); ctx.fillStyle = `${c}30`; ctx.fill(); }
+  ctx.strokeStyle = ctx.fillStyle = c; ctx.lineWidth = 2; ctx.stroke(); for (const p of pts) if (!p.off) ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+}
+const toFeet = v => { const m = /^(FL)?\s*(\d+)\s*(M|FT)?$/i.exec(v.trim()); return m ? Math.round(m[1] ? m[2] * 100 : /^m$/i.test(m[3] || '') ? m[2] / 0.3048 : +m[2]) : NaN; };
+function finishSketch() {
+  const k = S.sketch, lo = toFeet(k.lo || '0'), hi = toFeet(k.hi || '');
+  if (k.p.length < 6) return toast(T('至少要在地图上点 3 个点'), true);
+  if (!(lo >= 0 && hi > lo && hi <= 99000)) return toast(T('请检查上下限，例如 3000、FL195 或 900m，上限要高于下限'), true);
+  const lat = k.p[1] * Math.PI / 180; let area = 0;
+  for (let i = 0, j = k.p.length - 2; i < k.p.length; j = i, i += 2) area += (k.p[j] * k.p[i + 1] - k.p[i] * k.p[j + 1]) * Math.cos(lat) * 1800;
+  const a = { id: `own-${Date.now()}`, n: k.n || T('自建空域'), k: 'own', t: 'OWN', c: '', lo, hi, l: k.lo && lo ? k.lo.toUpperCase() : 'GND', h: k.hi.toUpperCase(), a: Math.abs(area), p: k.p };
+  localStorage.setItem('radar-areas', JSON.stringify([...ownAreas(), a]));
+  if (!prefs.airKinds.includes('own')) prefs.airKinds.push('own');
+  prefs[S.d3 ? 'air3' : 'air2'] = true; savePrefs(); stopSketch(); showAreas(); toast(T('已建立空域“{0}”', a.n));
+}
+
+// ---- panel
+const renderSpaceNote = () => { const el = $('#space-note'); if (el) el.textContent = spaceNote(); };
+const spaceNote = () => !airOn() ? '' : S.areaNote || T('显示 {0} 个空域，点击可看详情', num(S.shownAreas?.length || 0));
+function spacePanel() {
+  const seg = (key, list, now) => `<div class="seg">${list.map(([v, t]) => `<button data-${key}="${v}" class="${String(now) === String(v) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+  const k = S.sketch, own = ownAreas();
+  return `<div class="pad">
+    <div class="field"><small>${T('视图')}</small>${seg('view3', [[0, T('平面')], [1, '3D']], +S.d3)}</div>
+    ${S.d3 ? `<div class="field"><small>${T('高度放大（地形、空域、飞机一起放大）')}</small>${seg('vex', [[1, '1×'], [3, '3×'], [5, '5×'], [10, '10×'], [20, '20×']], prefs.vex)}</div>
+    <div class="field"><small>${T('视角')}</small><div class="seg wrap"><button data-cam="45,0">${T('俯瞰')}</button><button data-cam="66,0">${T('斜看')}</button><button data-cam="80,0">${T('侧看')}</button><button data-cam=",-45">${T('左转')}</button><button data-cam=",45">${T('右转')}</button><button data-cam="north">${T('朝北')}</button></div><small>${T('按住鼠标右键拖动，可自由旋转和倾斜；触屏用两指。')}</small></div>` : ''}
+    <label class="check"><input type="checkbox" data-air ${airOn() ? 'checked' : ''}><span>${T('显示空域')}<small style="display:block" id="space-note">${esc(spaceNote())}</small></span></label>
+    <div class="kinds">${Object.entries(KINDS).filter(([n]) => n !== 'scen').map(([n, [label]]) => `<label class="check"><input type="checkbox" data-kind="${n}" ${prefs.airKinds.includes(n) ? 'checked' : ''}><i style="background:${areaColor(n)}"></i>${label}</label>`).join('')}</div>
+    <div class="field"><small>${T('只看这个高度范围内的空域（飞行高度层）')}</small><div class="range"><input type="number" data-airlv="airLow" value="${prefs.airLow}" min="0" max="660" step="10" aria-label="${T('最低高度')}"><span>${T('至')}</span><input type="number" data-airlv="airHigh" value="${prefs.airHigh}" min="0" max="660" step="10" aria-label="${T('最高高度')}"></div></div>
+    ${k ? `<div class="field sketch"><small>${T('新建空域：在地图上依次点出边界（已点 {0} 个）', k.p.length / 2)}</small><input data-sk="n" value="${esc(k.n)}" placeholder="${T('名称')}" aria-label="${T('名称')}"><div class="range"><input data-sk="lo" value="${esc(k.lo)}" placeholder="${T('下限 0')}" aria-label="${T('下限')}"><span>${T('至')}</span><input data-sk="hi" value="${esc(k.hi)}" placeholder="${T('上限 FL195')}" aria-label="${T('上限')}"></div><small>${T('可写 3000（英尺）、FL195 或 900m')}</small><div class="seg wrap"><button data-sketch="done">${T('完成')}</button><button data-sketch="undo">${T('撤销一点')}</button><button data-sketch="stop">${T('取消')}</button></div></div>`
+      : `<button data-sketch="new">${T('新建空域…')}</button>`}
+    ${own.length ? `<div class="chips">${own.map(a => `<button data-ownarea="${esc(a.id)}">${esc(a.n)}</button>`).join('')}</div>` : ''}
+    <small>${T('空域数据：')}<a href="https://www.openaip.net" target="_blank" rel="noopener">openAIP</a>${T('（CC BY-NC 4.0，社区维护，可能不完整）。不可用于真实飞行。')}</small>
+  </div>`;
+}
+function spaceClick(d) {
+  if (d.view3) set3d(d.view3 === '1');
+  if (d.vex) { prefs.vex = +d.vex; savePrefs(); for (const a of S.ac.values()) a.gkey = null; dressGround(); showAreas(); renderPanel(true); }
+  if (d.cam) { const [p, b] = d.cam.split(','); map.easeTo(d.cam === 'north' ? { bearing: 0 } : { pitch: p ? +p : map.getPitch(), bearing: map.getBearing() + +b, duration: 700 }); }
+  if (d.sketch === 'new') { S.sketch = { p: [], n: '', lo: '', hi: '' }; map.getCanvas().style.cursor = 'crosshair'; renderPanel(true); panel.querySelector('.sketch')?.scrollIntoView({ block: 'end' }); }
+  if (d.sketch === 'undo') { S.sketch.p.splice(-2); S.dirty = true; renderPanel(true); }
+  if (d.sketch === 'stop') stopSketch();
+  if (d.sketch === 'done') finishSketch();
+  if (d.ownarea) { const a = ownAreas().find(x => x.id === d.ownarea); if (a) { if (!airOn()) prefs[S.d3 ? 'air3' : 'air2'] = true; if (!prefs.airKinds.includes('own')) prefs.airKinds.push('own'); savePrefs(); showAreas(); const s = S.shownAreas.find(x => x.id === a.id); if (s) { selectArea(s, [s], { lat: 0, lng: 0 }); fitArea(s); } renderPanel(true); } }
+}
+function spaceInput(t) {
+  const d = t.dataset;
+  if ('air' in d) { prefs[S.d3 ? 'air3' : 'air2'] = t.checked; savePrefs(); showAreas(); loadAreas(); }
+  if (d.kind) { prefs.airKinds = t.checked ? [...prefs.airKinds, d.kind] : prefs.airKinds.filter(k => k !== d.kind); savePrefs(); showAreas(); loadAreas(); }
+  if (d.airlv) { prefs[d.airlv] = t.value === '' ? (d.airlv === 'airLow' ? 0 : 660) : +t.value; savePrefs(); showAreas(); }
+  if (d.sk) S.sketch[d.sk] = t.value;
+}
+
 // ------------------------------------------------------------- map interaction
 function hit(pt) {
   let best = null, d0 = 20;
@@ -1126,9 +1467,14 @@ const hitAirway = pt => prefs.airways && map.getLayer('airways') &&
   map.queryRenderedFeatures([[pt.x - 4, pt.y - 4], [pt.x + 4, pt.y + 4]], { layers: ['airways'] })[0]?.properties;
 const hitAirport = pt => airportHits.find(h => Math.hypot(h[0] - pt.x, h[1] - pt.y) < 10)?.[2];
 map.on('click', e => {
+  if (S.sketch) return sketchPoint(e.lngLat);
   const a = hit(e.point); if (a) return select(a.id);
   const p = hitAirport(e.point); if (p) return selectAirport(p[0]);
+  const found = S.d3 && airOn() ? areasAtPointer(e) : [];           // in 3D airways lie under the airspaces
+  if (found.length) return selectArea(found[0], found, e.lngLat);
   const w = hitAirway(e.point); if (w) return selectAirway(w.names.split(' / ')[0], w.a);
+  const flat = !S.d3 && airOn() ? areasAtPointer(e) : [];
+  if (flat.length) return selectArea(flat[0], flat, e.lngLat);
   select(null);
 });
 map.on('mousemove', e => {
@@ -1147,18 +1493,19 @@ map.on('dragstart', () => setFollow(false));
 
 async function loadWaypoints() {
   if (!prefs.waypoints || map.getZoom() < 7) return;
-  const b = map.getBounds(), key = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => v.toFixed(3));
+  const b = viewBox(), key = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => v.toFixed(3));
   if (S.wpBox === key.join()) return;
   S.wpBox = key.join();
   const [s, w, n, e] = key;
   S.waypoints = await fetch(`/api/waypoints?s=${s}&w=${w}&n=${n}&e=${e}`).then(r => r.json()).catch(() => []);
   S.dirty = true;
 }
-map.on('moveend', () => { if (!S.follow) loadWaypoints(); if (S.live) pollLive(S.follow ? 1500 : 150); });
+map.on('moveend', () => { loadAreas(); if (!S.follow) loadWaypoints(); if (S.live) pollLive(S.follow ? 1500 : 150); });
 
 addEventListener('keydown', e => {
   if (e.target.matches('input, select')) return;
   if (e.key === '/') { e.preventDefault(); $('#search').focus(); }
+  if (e.key === 'Escape' && S.sketch) return stopSketch();
   if (e.key === 'Escape') S.panel ? openPanel(S.panel) : select(null);
   if (e.key === ' ' && !S.live && !S.twin && !e.target.matches('button')) { e.preventDefault(); $('#play').click(); }
 });
@@ -1187,7 +1534,7 @@ async function chooseMode(mode) {
 }
 let areaCapped = false;
 function setArea() {
-  const b = map.getBounds(), c = map.getCenter().wrap();
+  const b = viewBox(), c = map.getCenter().wrap();
   const r = Math.max(distNm(c.lat, c.lng, clamp(b.getNorth(), -85, 85), c.lng), distNm(c.lat, c.lng, c.lat, Math.min(b.getEast(), c.lng + 90)));
   areaCapped = r > 260;
   return control('twin', { lat: clamp(c.lat, -80, 80), lon: c.lng, r: Math.round(clamp(r, 30, 250)) });
@@ -1223,7 +1570,7 @@ async function fetchLive() {
   if (!S.live) return;
   if (document.hidden) return pollLive(3000);
   liveBusy = true; liveNext = 0;
-  const b = map.getBounds(), c = map.getCenter().wrap();
+  const b = viewBox(), c = map.getCenter().wrap();
   const half = Math.max(distNm(c.lat, c.lng, clamp(b.getNorth(), -89, 89), b.getEast()), distNm(c.lat, c.lng, clamp(b.getSouth(), -89, 89), b.getWest()));
   const wide = b.getEast() - b.getWest() > 60;
   const q = new URLSearchParams({ lat: c.lat.toFixed(3), lon: c.lng.toFixed(3), r: Math.round(wide ? 5000 : Math.max(10, half)),
@@ -1323,7 +1670,7 @@ function renderLive() {
     + cell(T('地速'), `${Math.round(a.gs)} kt`, T('{0} 公里/时', num(a.gs * 1.852)))
     + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, a.selalt ? T('设定高度 {0} ft', num(a.selalt)) : '')
     + cell(T('机型'), esc(a.type || T('未知')), esc(a.reg || ''))
-    + cell(T('应答机'), esc(a.squawk || '—'), T('{0} 秒前收到', Math.max(0, Math.round(Date.now() / 1000 - a.seen)))));
+    + cell(T('应答机'), esc(a.squawk || '—'), T('{0} 秒前收到', Math.max(0, Math.round(Date.now() / 1000 - a.seen)))) + airCell(a));
   drawChart(f.trail);
 }
 setInterval(() => { if (S.live) $('#live-clock').textContent = new Date().toISOString().slice(11, 19); }, 500);
@@ -1335,11 +1682,13 @@ $('#lang').onclick = () => setLang(lang === 'zh' ? 'en' : 'zh');
 setInterval(() => {
   if (S.sel) loadFlight();
   if (S.airport) renderAirport();
+  if (S.area) renderArea();
   if (S.panel === 'flights' || S.panel === 'conflicts') renderPanel();
 }, 1000);
 setBase(BASES[prefs.base] ? prefs.base : 'dark');
 fetch('/api/airports').then(r => r.json()).then(d => { S.airports = d; S.byCode = new Map(d.map(p => [p[0], p])); S.dirty = true; });
 showMode();
+if (prefs.d3) set3d(true, { duration: 0 });
 if (prefs.live) setMode(true);
 loadAirways();
 fetch('/api/airlines').then(r => r.json()).then(d => { S.airlines = d; });

@@ -4,6 +4,8 @@ __pycache__/
 .DS_Store
 *.log
 *.zip
+# Airspace data downloaded while the app runs
+/app/cache/
 # Made by BlueSky when it runs
 /data/settings.cfg
 /data/cache/

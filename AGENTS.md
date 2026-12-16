@@ -64,7 +64,7 @@ Then give the user the address <http://localhost:8642>, and open it for them if 
 - Start again: `bash start-mac.command` on Mac and Linux, `start-windows.bat` on Windows
 - Language: the page follows the browser's language; the 中文 / EN button at the right of the map switches it
 - Uninstall: delete the project folder
-- It is for learning and simulation only, and the live data is for non-commercial use
+- It is for learning and simulation only, and the live and airspace data are for non-commercial use
 
 ## Problems
 
@@ -85,5 +85,6 @@ Lines such as `Failed to load BADA performance model` and `RTree could not be lo
 - Changes in `app/web/` only need a page reload. Changes in `app/*.py` need a restart.
 - Every text in the page goes through `T()` from `app/web/i18n.js`: write it in Chinese in the code and add the English to the table there. Check both languages.
 - In `app/`, import BlueSky submodules only after `bs.init`, not at the top of a module.
+- The canvas overlay and the WebGL layer in `app/web/space3d.js` share one projection. Draw anything that has a height through `project(lat, lon, feet)`, and check both the flat and the 3D view.
 - There is no automated test suite. Check changes in the running app.
 - Keep the server bound to `127.0.0.1`.

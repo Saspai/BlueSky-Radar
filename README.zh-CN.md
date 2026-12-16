@@ -17,6 +17,7 @@
 - **真实航班**：查看此刻正在飞的飞机。
 - **真实风**：使用 Open-Meteo 预报风，实时仿真中再用飞机回传的风修正。
 - **航路**：在地图上显示航路，支持导入 GeoJSON、CSV 和 X-Plane `awy.dat`。
+- **3D 空域**：真实地形，空域按上下限画成立体块，飞机、航迹和风在各自的高度上。点空域可看剖面和里面的飞机，也可以自己画空域。
 - **中英文界面**：默认跟随浏览器语言，点地图右侧的 **EN** / **中文** 按钮切换。
 
 ## 运行截图
@@ -28,6 +29,10 @@
 **真实航班**：真实的空中交通，显示所选航班飞过的航迹、高度和速度
 
 ![真实航班模式](docs/screenshots/zh/live-flights.jpg)
+
+**3D 空域**：地形、立体空域和各自高度上的飞机
+
+![3D 空域视图](docs/screenshots/zh/airspace-3d.jpg)
 
 ## 让 AI 帮你安装
 
@@ -78,8 +83,10 @@
 
 - BlueSky 自己的命令回复和场景名称在两种语言下都是英文。
 - 美国航路来自 FAA（2026 年 10 月），其他地区的航路是 2013 年的，航空公司航线是 2014 年的。
+- 空域由志愿者维护，可能不完整：例如中国约 150 个，韩国和台湾没有数据。第一次看某个国家时会下载，之后 30 天内用本地的。以离地高度标注的上下限在 3D 里是近似的。
+- 自己画的空域只保存在浏览器里，不影响飞机飞行。
 - 实时数据来自志愿者的接收机，欧洲和美国最全。起降机场按航班号查询，可能有误。
-- 服务只接受本机访问。它会向下面的网站请求地图、航班和天气，这些网站会看到你所看的区域。
+- 服务只接受本机访问。它会向下面的网站请求地图、地形、空域、航班和天气，这些网站会看到你所看的区域。
 
 ## 目录
 
@@ -90,8 +97,9 @@
 | `app/twin.py`、`app/live.py` | 实时仿真和实时航班数据 |
 | `app/wind.py` | 风场 |
 | `app/airways.py`、`app/routes.py` | 航路和航线 |
+| `app/airspace.py` | 空域数据；单独运行可重建 `app/data/airspace_index.json` |
 | `app/update_navdata.py` | 重新下载 FAA 航路和 OpenFlights 航线 |
-| `app/web/` | 网页界面，中英文文字在 `i18n.js` |
+| `app/web/` | 网页界面，中英文文字在 `i18n.js`，3D 空域在 `space3d.js` |
 | `data/scenario/` | BlueSky 自带的场景 |
 | `docs/screenshots/` | 本页的截图 |
 
@@ -104,9 +112,11 @@
 | [OpenFlights](https://openflights.org/data.php) | `app/data/airline_routes.json` 由其数据整理而成，[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | FAA | 美国航路 |
 | OpenFreeMap、OpenMapTiles、OpenStreetMap 贡献者、Esri | 底图 |
+| [openAIP](https://www.openaip.net) | 空域，以及由其整理的 `app/data/airspace_index.json`，[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)，仅限非商业使用 |
+| [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | 3D 地形，[各数据来源和署名](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | [adsb.fi](https://adsb.fi)、adsb.lol、OpenSky Network、adsbdb.com | 实时航班；adsb.fi 仅限个人非商业使用 |
 | [Open-Meteo](https://open-meteo.com) | 风，CC BY 4.0；免费接口仅限非商业使用 |
 
 ## 许可
 
-本项目自己的代码使用 [MIT 许可](LICENSE)。上表中的第三方软件和数据遵循各自的许可；其中的实时航班和风数据接口仅限非商业使用。
+本项目自己的代码使用 [MIT 许可](LICENSE)。上表中的第三方软件和数据遵循各自的许可；其中的空域数据、实时航班和风数据接口仅限非商业使用。

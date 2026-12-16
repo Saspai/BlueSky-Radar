@@ -17,6 +17,7 @@ An air traffic radar and simulator in your browser, built on [BlueSky](https://g
 - **Live flights**: watch the aircraft that are flying right now.
 - **Real wind**: Open-Meteo forecast winds, corrected in live simulation with the wind that aircraft report.
 - **Airways**: shown on the map; import your own as GeoJSON, CSV or X-Plane `awy.dat`.
+- **3D airspace**: real terrain, airspaces as volumes between their floor and ceiling, and aircraft, trails and wind at their own height. Click an airspace for a side view and the aircraft inside, or draw your own.
 - **English and Chinese**: follows your browser's language; switch with the **中文** / **EN** button at the right of the map.
 
 ## Screenshots
@@ -28,6 +29,10 @@ An air traffic radar and simulator in your browser, built on [BlueSky](https://g
 **Live flights**: real traffic with the flown track, altitude and speed of the selected flight
 
 ![Live flights mode](docs/screenshots/en/live-flights.jpg)
+
+**3D airspace**: terrain, airspace volumes and aircraft at their height
+
+![3D airspace view](docs/screenshots/en/airspace-3d.jpg)
 
 ## Install with an AI assistant
 
@@ -78,8 +83,10 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 
 - BlueSky's own command replies and scenario names are in English in both languages.
 - US airways are from the FAA (October 2026), airways elsewhere from 2013, and airline routes from 2014.
+- Airspaces are kept by volunteers and may be incomplete: China has about 150, South Korea and Taiwan have none. A country is downloaded when you first look at it and then kept for 30 days. Limits given above ground level are approximate in 3D.
+- Airspaces you draw are only saved in your browser and do not affect how aircraft fly.
 - Live data comes from volunteers' receivers; coverage is best in Europe and the US. Origins and destinations are looked up by callsign and can be wrong.
-- The server only accepts connections from your own computer. It requests maps, flights and weather from the services below, which can see the area you are looking at.
+- The server only accepts connections from your own computer. It requests maps, terrain, airspaces, flights and weather from the services below, which can see the area you are looking at.
 
 ## Project layout
 
@@ -90,8 +97,9 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | `app/twin.py`, `app/live.py` | live simulation and live flight data |
 | `app/wind.py` | wind field |
 | `app/airways.py`, `app/routes.py` | airways and airline routes |
+| `app/airspace.py` | airspace data; run it on its own to rebuild `app/data/airspace_index.json` |
 | `app/update_navdata.py` | downloads FAA airways and OpenFlights routes again |
-| `app/web/` | web interface; its texts in both languages are in `i18n.js` |
+| `app/web/` | web interface; its texts in both languages are in `i18n.js`, the 3D airspaces in `space3d.js` |
 | `data/scenario/` | scenarios that come with BlueSky |
 | `docs/screenshots/` | screenshots on this page |
 
@@ -104,9 +112,11 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | [OpenFlights](https://openflights.org/data.php) | `app/data/airline_routes.json` is derived from its data, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | FAA | US airways |
 | OpenFreeMap, OpenMapTiles, OpenStreetMap contributors, Esri | base maps |
+| [openAIP](https://www.openaip.net) | airspaces, and `app/data/airspace_index.json` derived from them, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), non-commercial use only |
+| [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | 3D terrain, [sources and attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | [adsb.fi](https://adsb.fi), adsb.lol, OpenSky Network, adsbdb.com | live flights; adsb.fi is for personal, non-commercial use only |
 | [Open-Meteo](https://open-meteo.com) | wind, CC BY 4.0; the free API is for non-commercial use only |
 
 ## Licence
 
-The code of this project is under the [MIT licence](LICENSE). Third-party software and data keep their own licences, listed above; the live flight and wind services are limited to non-commercial use.
+The code of this project is under the [MIT licence](LICENSE). Third-party software and data keep their own licences, listed above; the airspace data and the live flight and wind services are limited to non-commercial use.
