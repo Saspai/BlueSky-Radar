@@ -87,13 +87,13 @@ def widen(i, **envelope):
 
 class Flight:
     __slots__ = ('hex', 'acid', 'own', 'gone', 'lat', 'lon', 'alt', 'trk', 'gs', 'vs', 'turn', 'selalt',
-                 'time', 'dlat', 'dlon', 'dalt', 'dtime', 'call', 'reg', 'desc', 'squawk', 'route', 'shown', 'wind')
+                 'time', 'dlat', 'dlon', 'dalt', 'dtime', 'call', 'reg', 'desc', 'squawk', 'route', 'shown', 'wind', 'ends')
 
     def __init__(self, code, acid):
         self.hex, self.acid = code, acid
         self.own = self.gone = self.shown = False
         self.dlat = self.dlon = self.dalt = self.dtime = 0.0
-        self.wind = None
+        self.wind = self.ends = None
         self.route = None       # not looked up yet; False: unknown
 
     def at(self, now):
@@ -117,6 +117,7 @@ class Twin:
         self.flights, self.ids = {}, {}         # by transponder address, by callsign
         self.area, self.version = None, 0
         self.inbox = None
+        self.qnh = []
         self.source = self.link = self.problem = ''
         self.lock = threading.Lock()
         threading.Thread(target=self.poll, daemon=True).start()
@@ -138,7 +139,7 @@ class Twin:
 
     def clear(self):
         self.active = False
-        self.flights, self.ids, self.inbox, self.source = {}, {}, None, ''
+        self.flights, self.ids, self.inbox, self.source, self.qnh = {}, {}, None, '', []
         self.radar.planner.hold = set()
 
     # ----------------------------------------------------------------- live feed
@@ -193,6 +194,8 @@ class Twin:
             if f.route and not f.shown:
                 f.shown = True
                 bs.traf.ap.orig[i], bs.traf.ap.dest[i] = f.route['orig']['code'], f.route['dest']['code']
+            elif f.ends and not f.route and bs.traf.ap.dest[i] != f.ends[1]:
+                bs.traf.ap.orig[i], bs.traf.ap.dest[i] = f.ends
             lat, lon, alt, trk = f.at(now)
             rest = np.exp(-(now - f.dtime) / BLEND)
             rows.append((i, lat + f.dlat * rest, lon + f.dlon * rest, alt + f.dalt * rest, trk, f.gs, f.vs))
@@ -224,7 +227,7 @@ class Twin:
         t.selspd[i] = t.cas[i]
 
     def receive(self, fetched, data, index):
-        self.source, self.link = data['source'], data['link']
+        self.source, self.link, self.qnh = data['source'], data['link'], data['qnh']
         lat0, lon0, radius = self.area
         new = []
         for r in data['ac']:
@@ -251,6 +254,7 @@ class Twin:
             f.time = seen
             if r.get('wind'):
                 f.wind = seen, f.alt, f.lat, f.lon, *r['wind']
+            f.ends = (r['orig'], r['dest']) if r.get('dest') else f.ends
             for k in ('call', 'reg', 'desc', 'squawk'):
                 if r.get(k) or not hasattr(f, k):
                     setattr(f, k, r.get(k, ''))
@@ -357,6 +361,9 @@ class Twin:
             # Callsigns are re-used: drop a route that this aircraft is clearly not flying
             if flown > whole * 1.2 + 80 or not {o['code'], d['code']} <= self.radar.routes.pos.keys():
                 route = None
+        if not route and f.ends:
+            (o, d), pos = f.ends, self.radar.routes.pos
+            route = {k: dict(code=c, lat=pos[c][0], lon=pos[c][1]) for k, c in (('orig', o), ('dest', d))}
         f.route = route or False
 
     def take(self, acid):
@@ -428,7 +435,14 @@ class Twin:
                     real = round(float(lat), 5), round(float(lon), 5), round(float(alt)), round(float(trk), 1)
                 own.append((f.acid, real))
         return dict(lat=self.area[0], lon=self.area[1], r=self.area[2], source=self.source, link=self.link,
-                    error=self.problem, own=own, gone=sum(f.gone for f in self.flights.values()))
+                    error=self.problem, own=own, qnh=self.qnh, gone=sum(f.gone for f in self.flights.values()))
+
+    def tags(self):
+        """Transponder code and selected altitude of all aircraft, in BlueSky's order."""
+        rows = [self.ids.get(acid) for acid in bs.traf.id]
+        return ([f.squawk if f else '' for f in rows],
+                [None if f and not f.own and f.selalt is None else round(float(f.selalt if f and not f.own else alt / FT))
+                 for f, alt in zip(rows, bs.traf.selalt)])
 
     def about(self, acid):
         f = self.ids.get(acid) if self.active else None

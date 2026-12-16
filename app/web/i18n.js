@@ -62,22 +62,36 @@ const EN = {
 
   // flight card
   '{0}（{1}）': '{0} ({1})', '{0}：{1}': '{0}: {1}', '跟随': 'Follow', '居中': 'Centre', '高度与地速': 'Altitude and ground speed', '高度': 'Altitude', '地速': 'Ground speed',
-  '管制指令': 'Instructions', '高度 ft': 'Altitude ft', '速度 kt': 'Speed kt', '航向 °': 'Heading °', '目标高度': 'Target altitude', '目标速度': 'Target speed', '目标航向': 'Target heading',
+  '管制指令': 'Instructions', '高度（指令）': 'Altitude', 'FL300 或 A090': 'FL300 or A090', '速度 kt': 'Speed kt', '航向 °': 'Heading °', '目标高度': 'Target altitude', '目标速度': 'Target speed', '目标航向': 'Target heading',
   '目的地（机场或航路点）': 'Destination (airport or waypoint)', '目的地': 'Destination', '沿航路飞行（按钮）': 'Use airways', '直飞目的地': 'Fly direct',
   '恢复航路': 'Resume route', '移除航班': 'Remove flight', '再点一次确认': 'Click again',
   '已飞 {0} 海里': '{0} nm flown', '剩余 {0} 海里': '{0} nm left', ' · 约 {0} 小时 {1} 分': ' · about {0} h {1} min', ' · 约 {0} 分': ' · about {0} min',
-  '偏离真实位置 {0} 海里，真实高度 {1} ft': '{0} nm from its real position, real altitude {1} ft', '真实飞机已无信号': 'No more signal from the real aircraft', '恢复实时': 'Back to live',
+  '偏离真实位置 {0} 海里，真实高度 {1}': '{0} nm from its real position, real altitude {1}', '真实飞机已无信号': 'No more signal from the real aircraft', '恢复实时': 'Back to live',
   '跟随实时数据': 'Following live data', '下达任何指令后，改为按指令飞行': 'Give it any instruction to fly it yourself',
   '已与 {0} 丢失安全间隔': 'Lost separation with {0}', '将与 {0} 在 {1} 秒后接近至 {2} 海里': 'Will pass {0} in {1} s at {2} nm',
   '未知': 'Unknown', '未设置起飞地': 'No origin set', '未设置目的地': 'No destination set', '{0} 米': '{0} m', '{0} 公里/时': '{0} km/h',
   '垂直速度': 'Vertical speed', '爬升': 'Climbing', '下降': 'Descending', '航迹': 'Track', '航向 {0}°': 'Heading {0}°', '指示空速': 'Airspeed (IAS)', '马赫 {0}': 'Mach {0}',
   '风': 'Wind', '侧风': 'Crosswind', '顺风 {0} kt': 'Tailwind {0} kt', '逆风 {0} kt': 'Headwind {0} kt', '真空速': 'True airspeed', '地速 {0} kt': 'Ground speed {0} kt',
   '指令高度': 'Cleared altitude', '真实数据': 'Live data', '沿航路飞行': 'On its route', '按航向飞行': 'On a heading',
-  '正在积累数据…': 'Collecting data…', '最高 {0} ft · 最快 {1} kt': 'Max {0} ft · {1} kt', '近 {0} 分钟': 'Last {0} min', '近 {0} 秒': 'Last {0} s',
+  '正在积累数据…': 'Collecting data…', '最高 {0} · 最快 {1} kt': 'Max {0} · {1} kt', '近 {0} 分钟': 'Last {0} min', '近 {0} 秒': 'Last {0} s',
   '{0} 已离开仿真': '{0} has left the simulation', '没有找到适合 {0} 的航路：需要先设置目的地，且距离不能太近': 'No airway route for {0}. It needs a destination that is not too close.',
   '{0} 改为直飞目的地': '{0} now flies direct to its destination', '{0} 恢复按航路飞行': '{0} resumes its route', '{0} 已加入航路': '{0} has joined the airway',
   '{0} 已恢复实时数据': '{0} follows live data again', '{0} 已移除，可在“航班”面板恢复': '{0} removed. You can bring it back in the Flights panel.',
-  '请输入机场或航路点代码': 'Enter an airport or waypoint code', '请输入数字，例如 280 或 FL300': 'Enter a number, such as 280 or FL300', '已发送：{0}': 'Sent: {0}',
+  '请输入机场或航路点代码': 'Enter an airport or waypoint code', '请输入数字，例如 280、FL300 或 A090': 'Enter a number, such as 280, FL300 or A090', '已发送：{0}': 'Sent: {0}',
+
+  // several tracks
+  '航迹（条）': 'Tracks', '移除 {0}': 'Remove {0}', '全部显示': 'Show all', '清除': 'Clear', '多选': 'Add track', '保留这条航迹，再选其他飞机': 'Keep this track and choose more aircraft',
+  '最多同时显示 {0} 架的航迹': 'Up to {0} tracks can be shown at once', '框内有 {0} 架，最多同时显示 {1} 架的航迹': '{0} aircraft in the box. Up to {1} tracks can be shown at once.',
+  '按住 Shift 或 ⌘ 点击飞机，可同时显示多条航迹；按住 Shift 拖动可框选。': 'Hold Shift or ⌘ and click aircraft to show several tracks. Drag with Shift to choose all in a box.',
+
+  // labels and altitudes
+  '自定义标牌…': 'Edit labels…', '标牌与高度': 'Labels and altitude', '简洁': 'Short', '标准': 'Standard', '完整': 'Full', '隐藏': 'Hidden', '第 {0} 行': 'Line {0}',
+  '每项内容放在第几行；航班号总在第 1 行': 'Line for each item. The callsign is always on line 1.',
+  '地图放大后显示完整标牌，缩小时只显示航班号。没有数据的项目会自动省略；模拟生成的飞机没有 ASSR 编码。': 'Zoom in for full labels; zoomed out, only callsigns are shown. Items without data are left out. Simulated aircraft have no ASSR code.',
+  '过渡高度：以上显示 FL350，以下显示 A090': 'Transition altitude: FL350 above it, A090 below', '按地区自动（此处 {0} ft）': 'By region (here {0} ft)',
+  'FL 按标准气压 1013 hPa；A 用附近低空飞机设定的 QNH 修正。各地的自动值是常用值，个别机场不同。': 'FL uses the standard pressure of 1013 hPa. A is corrected with the QNH set by low aircraft nearby. The regional values are the usual ones; some airports differ.',
+  '高度和升降': 'Altitude and trend', '表速': 'Airspeed (IAS)', '马赫数': 'Mach', '航迹角': 'Track', '升降率（英尺/分）': 'Vertical speed (fpm)',
+  '起飞–落地机场': 'Origin–destination', 'ASSR 应答机编码': 'ASSR code (squawk)', '注册号': 'Registration',
 
   // airport card
   '最长跑道': 'Longest runway', '标高': 'Elevation', '通航城市（{0}）': 'Destinations ({0})', '航线数据：OpenFlights（2014 年，ODbL），仅供仿真': 'Routes: OpenFlights (2014, ODbL), for simulation only',
@@ -93,7 +107,7 @@ const EN = {
   '机型未知': 'Unknown type', '正在查询航线…': 'Looking up the route…', '起降机场未知': 'Origin and destination unknown',
   '历史航迹：adsb.lol · 起降机场按航班号推断（adsbdb.com），可能有误': 'Past track: adsb.lol · Origin and destination are looked up by callsign (adsbdb.com) and can be wrong',
   '距起飞地 {0} 海里': '{0} nm from origin', '劫机': 'hijacking', '通信失效': 'radio failure', '紧急情况': 'emergency', '应答机编码 {0}：{1}': 'Squawk {0}: {1}',
-  '设定高度 {0} ft': 'Selected {0} ft', '应答机': 'Squawk', '{0} 秒前收到': 'Received {0} s ago',
+  '设定高度 {0}': 'Selected {0}', '应答机': 'Squawk', '{0} 秒前收到': 'Received {0} s ago',
 
   // messages from the server
   '实时数据源暂时无法访问，稍后会自动重试': 'The live data sources cannot be reached now. Trying again automatically.',
@@ -217,7 +231,7 @@ export function setLang(l) { localStorage.setItem('radar-lang', l); location.rel
 const words = lang === 'en' ? EN : ZH;
 export function T(text, ...args) {
   // A note in brackets at the end tells apart words that differ in English only
-  let s = words[text] ?? (lang === 'zh' ? String(text).replace(/（(?:单个|单条|按钮)）$/, '') : text);
+  let s = words[text] ?? (lang === 'zh' ? String(text).replace(/（(?:单个|单条|按钮|条|指令)）$/, '') : text);
   return String(s).replace(/\{(\d)(?:\|([^|}]*)\|([^}]*))?\}/g, (m, i, one, many) => one === undefined ? args[i] ?? m : String(args[i]) === '1' ? one : many);
 }
 // Errors from the server can start with their Python class

@@ -19,6 +19,9 @@
 - **航路**：在地图上显示航路，支持导入 GeoJSON、CSV 和 X-Plane `awy.dat`。
 - **3D 空域**：真实地形，空域按上下限画成立体块，飞机、航迹和风在各自的高度上。点空域可看剖面和里面的飞机，也可以自己画空域。
 - **贴近机型的飞机**：图标按各机型的真实尺寸、机翼和发动机布局生成。在 3D 里是立体模型，会随转弯压坡度、随升降俯仰。
+- **多条航迹**：按住 Shift 或 ⌘ 点击飞机，或按住 Shift 拖动框选，最多同时显示 12 架的航迹。
+- **自定义标牌**：在 **图层 → 自定义标牌** 里选择显示的内容和所在行，例如起降机场、ASSR 编码、高度和速度。
+- **标准高度**：过渡高度以上显示 FL350，以下按当地 QNH 显示 A090。
 - **中英文界面**：默认跟随浏览器语言，点地图右侧的 **EN** / **中文** 按钮切换。
 
 ## 运行截图
@@ -86,6 +89,7 @@
 - 美国航路来自 FAA（2026 年 10 月），其他地区的航路是 2013 年的，航空公司航线是 2014 年的。
 - 空域由志愿者维护，可能不完整：例如中国约 150 个，韩国和台湾没有数据。第一次看某个国家时会下载，之后 30 天内用本地的。以离地高度标注的上下限在 3D 里是近似的。
 - 自己画的空域只保存在浏览器里，不影响飞机飞行。
+- A 高度用附近低空飞机设定的 QNH 修正，自动的过渡高度是各地区的常用值，可以手动改。仿真里生成的飞机没有 ASSR 编码。
 - 实时数据来自志愿者的接收机，欧洲和美国最全。起降机场按航班号查询，可能有误。
 - 服务只接受本机访问。它会向下面的网站请求地图、地形、空域、航班和天气，这些网站会看到你所看的区域。
 
@@ -96,11 +100,12 @@
 | `start.py` | 安装组件并启动服务 |
 | `app/server.py` | 运行 BlueSky，提供网页和接口 |
 | `app/twin.py`、`app/live.py` | 实时仿真和实时航班数据 |
+| `app/callsigns.py` | 按航班号查起降机场 |
 | `app/wind.py` | 风场 |
 | `app/airways.py`、`app/routes.py` | 航路和航线 |
 | `app/airspace.py` | 空域数据；单独运行可重建 `app/data/airspace_index.json` |
 | `app/update_navdata.py` | 重新下载 FAA 航路和 OpenFlights 航线 |
-| `app/web/` | 网页界面，中英文文字在 `i18n.js`，3D 空域在 `space3d.js`，飞机外形在 `planes.js` |
+| `app/web/` | 网页界面，中英文文字在 `i18n.js`，3D 空域在 `space3d.js`，飞机外形在 `planes.js`，高度和标牌在 `tags.js` |
 | `data/scenario/` | BlueSky 自带的场景 |
 | `docs/screenshots/` | 本页的截图 |
 
@@ -116,6 +121,7 @@
 | [openAIP](https://www.openaip.net) | 空域，以及由其整理的 `app/data/airspace_index.json`，[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)，仅限非商业使用 |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | 3D 地形，[各数据来源和署名](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | [adsb.fi](https://adsb.fi)、adsb.lol、OpenSky Network、adsbdb.com | 实时航班；adsb.fi 仅限个人非商业使用 |
+| [VRS standing-data](https://github.com/vradarserver/standing-data) | 航班号对应的起降机场，CC0 |
 | [Open-Meteo](https://open-meteo.com) | 风，CC BY 4.0；免费接口仅限非商业使用 |
 
 ## 许可

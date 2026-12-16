@@ -5,7 +5,9 @@ it. All services are free for personal, non-commercial use:
   adsb.fi      aircraft within 250 nm of a point (1 request per second)
   adsb.lol     the same as a fallback (500 requests per day), and the track of a single flight
   OpenSky      the whole world, for a zoomed-out map (400 credits per day)
-  adsbdb.com   origin and destination that belong to a callsign
+  adsbdb.com   origin and destination that belong to a callsign, for the selected flight
+
+Altitudes are pressure altitudes (1013.25 hPa), as flight levels are.
 """
 import gzip
 import json
@@ -15,6 +17,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from callsigns import Callsigns
 
 AGENT = 'bluesky-radar/1.0'
 NEAR_TTL = {'adsb.fi': 2.5, 'adsb.lol': 10.0}       # [s] between updates of the same area
@@ -52,6 +56,24 @@ def text(value):
     return value.replace('@', '').strip()[:40] if isinstance(value, str) else ''
 
 
+def pressures(rows):
+    """Air pressure at sea level as set by the crews of low aircraft: [[lat, lon, hPa], ...].
+
+    High up everybody uses 1013.25 hPa, so there only other values say something."""
+    seen = [(a['lat'], a['lon'], a['qnh']) for a in rows if a.get('qnh') and not a['ground'] and 940 <= a['qnh'] <= 1060
+            and (a['alt'] < 3000 or (a['alt'] < 18000 and abs(a['qnh'] - 1013.25) > 0.8))][:250]
+    out = []
+    for lat, lon, qnh in seen:
+        c = math.cos(math.radians(lat))
+        close = sorted(q for la, lo, q in seen if math.hypot(la - lat, (lo - lon) * c) < 1.5)
+        if abs(qnh - close[len(close) // 2]) < 5:       # without wrong settings
+            out.append((lat, lon, qnh))
+    cells = {}
+    for lat, lon, qnh in out:
+        cells.setdefault((round(lat * 2), round(lon * 2)), []).append(qnh)
+    return [[la / 2, lo / 2, sorted(v)[len(v) // 2]] for (la, lo), v in cells.items()]
+
+
 class LiveFeed:
     def __init__(self):
         self.lock = threading.Lock()        # one request at a time, which also keeps the rate down
@@ -62,6 +84,7 @@ class LiveFeed:
         self.failed = {}                    # source -> errors since it last worked
         self.types = {}                     # hex -> (type, registration); OpenSky has neither
         self.details = {}
+        self.routes = Callsigns()
 
     # ---------------------------------------------------------------- positions
     def aircraft(self, lat, lon, radius, box):
@@ -96,9 +119,15 @@ class LiveFeed:
             self.failed.pop(name, None)
             rows = [self.from_readsb(a) for a in data.get('ac') or data.get('aircraft') or []]
             result = dict(source=name, link=LINKS[name], every=3 if name == 'adsb.fi' else 10, ac=[a for a in rows if a])
+            result['qnh'] = pressures(result['ac'])
+            self.add_routes(result['ac'])
             self.near = (area, time.time(), result)
             return result
         raise LiveError('实时数据源暂时无法访问，稍后会自动重试')
+
+    def add_routes(self, rows, load=True):
+        for a in rows:
+            a['orig'], a['dest'] = self.routes.find(a['call'], a['lat'], a['lon'], a['trk'], a['gs'], load) or ('', '')
 
     def pause(self, name, error):
         """Wait longer after every error in a row, or as long as the service asks for."""
@@ -132,7 +161,8 @@ class LiveFeed:
             and number(a.get('tas')) > 120 else None,
             turn=a.get('track_rate'), cat=text(a.get('category')),
             emergency='' if a.get('emergency') in (None, 'none') else text(a.get('emergency')),
-            ias=a.get('ias'), mach=a.get('mach'), selalt=a.get('nav_altitude_mcp'))
+            ias=a.get('ias'), mach=a.get('mach'), selalt=a.get('nav_altitude_mcp'),
+            qnh=number(a.get('nav_qnh'), None))
 
     def get_world(self):
         if self.world[1] and time.time() - self.world[0] < WORLD_TTL:
@@ -153,11 +183,12 @@ class LiveFeed:
                     kind, reg = self.types.get(s[0], ('', ''))
                     rows.append(dict(
                         hex=s[0], call=text(s[1]), reg=reg, type=kind, desc='',
-                        lat=round(s[6], 4), lon=round(s[5], 4), alt=0 if s[8] else round(number(s[7]) / 0.3048),
+                        lat=round(s[6], 4), lon=round(s[5], 4), alt=0 if s[8] else round(number(s[7], number(s[13])) / 0.3048),
                         gs=round(number(s[9]) * 1.94384), trk=round(number(s[10]), 1),
                         vs=round(number(s[11]) * 196.85), ground=bool(s[8]),
                         age=round(max(0.0, now - (s[3] or now)), 1), squawk=text(s[14]), emergency=''))
-                self.world = (time.time(), dict(source='OpenSky', link=LINKS['OpenSky'], every=60, ac=rows))
+                self.add_routes(rows, load=False)       # hundreds of airlines: only what is there already
+                self.world = (time.time(), dict(source='OpenSky', link=LINKS['OpenSky'], every=60, ac=rows, qnh=[]))
                 return self.world[1]
         raise LiveError('大范围数据暂不可用（每天有次数限制），请放大地图查看')
 

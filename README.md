@@ -19,6 +19,9 @@ An air traffic radar and simulator in your browser, built on [BlueSky](https://g
 - **Airways**: shown on the map; import your own as GeoJSON, CSV or X-Plane `awy.dat`.
 - **3D airspace**: real terrain, airspaces as volumes between their floor and ceiling, and aircraft, trails and wind at their own height. Click an airspace for a side view and the aircraft inside, or draw your own.
 - **Aircraft that look like their type**: icons are built from each type's real size, wings and engine layout. In 3D they are solid models that bank in turns and pitch with climbs and descents.
+- **Several tracks at once**: click aircraft with Shift or ⌘, or drag a box with Shift, to show the tracks of up to 12 aircraft.
+- **Your own labels**: choose what they show and on which line in **Layers → Edit labels**, such as origin and destination, ASSR code, altitude and speed.
+- **Standard altitudes**: FL350 above the transition altitude, and A090 below it, corrected with the local QNH.
 - **English and Chinese**: follows your browser's language; switch with the **中文** / **EN** button at the right of the map.
 
 ## Screenshots
@@ -86,6 +89,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 - US airways are from the FAA (October 2026), airways elsewhere from 2013, and airline routes from 2014.
 - Airspaces are kept by volunteers and may be incomplete: China has about 150, South Korea and Taiwan have none. A country is downloaded when you first look at it and then kept for 30 days. Limits given above ground level are approximate in 3D.
 - Airspaces you draw are only saved in your browser and do not affect how aircraft fly.
+- A altitudes are corrected with the QNH set by low aircraft nearby. The automatic transition altitude is the usual one for each region, and can be changed. Aircraft created in the simulation have no ASSR code.
 - Live data comes from volunteers' receivers; coverage is best in Europe and the US. Origins and destinations are looked up by callsign and can be wrong.
 - The server only accepts connections from your own computer. It requests maps, terrain, airspaces, flights and weather from the services below, which can see the area you are looking at.
 
@@ -96,11 +100,12 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | `start.py` | installs the components and starts the server |
 | `app/server.py` | runs BlueSky and serves the page and its API |
 | `app/twin.py`, `app/live.py` | live simulation and live flight data |
+| `app/callsigns.py` | origin and destination by callsign |
 | `app/wind.py` | wind field |
 | `app/airways.py`, `app/routes.py` | airways and airline routes |
 | `app/airspace.py` | airspace data; run it on its own to rebuild `app/data/airspace_index.json` |
 | `app/update_navdata.py` | downloads FAA airways and OpenFlights routes again |
-| `app/web/` | web interface; its texts in both languages are in `i18n.js`, the 3D airspaces in `space3d.js`, the aircraft shapes in `planes.js` |
+| `app/web/` | web interface; its texts in both languages are in `i18n.js`, the 3D airspaces in `space3d.js`, the aircraft shapes in `planes.js`, altitudes and labels in `tags.js` |
 | `data/scenario/` | scenarios that come with BlueSky |
 | `docs/screenshots/` | screenshots on this page |
 
@@ -116,6 +121,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | [openAIP](https://www.openaip.net) | airspaces, and `app/data/airspace_index.json` derived from them, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), non-commercial use only |
 | [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | 3D terrain, [sources and attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | [adsb.fi](https://adsb.fi), adsb.lol, OpenSky Network, adsbdb.com | live flights; adsb.fi is for personal, non-commercial use only |
+| [VRS standing-data](https://github.com/vradarserver/standing-data) | origin and destination by callsign, CC0 |
 | [Open-Meteo](https://open-meteo.com) | wind, CC BY 4.0; the free API is for non-commercial use only |
 
 ## Licence

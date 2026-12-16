@@ -87,5 +87,6 @@ Lines such as `Failed to load BADA performance model` and `RTree could not be lo
 - In `app/`, import BlueSky submodules only after `bs.init`, not at the top of a module.
 - The canvas overlay and the WebGL layer in `app/web/space3d.js` share one projection. Draw anything that has a height through `project(lat, lon, feet)`, and check both the flat and the 3D view.
 - Aircraft shapes come from the table in `app/web/planes.js` (ICAO type, dimensions, engine layout). One row gives both the flat icon and the 3D model; the first match wins.
+- All altitudes in the code are pressure altitudes in feet. Show them with `at(alt, aircraft)` (FL350 or A090), and read typed ones with `toPressure()`, both based on `app/web/tags.js`.
 - There is no automated test suite. Check changes in the running app.
 - Keep the server bound to `127.0.0.1`.

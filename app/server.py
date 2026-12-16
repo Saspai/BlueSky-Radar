@@ -116,6 +116,7 @@ class Radar:
         self.airways = dumps(dict(fixes=fixes, legs=legs))
         self.planner = Planner(fixes, legs)
         self.routes = Routes()
+        live.routes.airports = self.routes.pos
         self.next_arrival_check = 0.0
         self.twin = Twin(self, live)
         self.wind = Wind(self)
@@ -252,6 +253,7 @@ class Radar:
 
     def snapshot(self, now=None):
         t, cd = bs.traf, bs.traf.cd
+        squawk, selalt = self.twin.tags()
         if now is not None:
             t0, simt0 = self.rate_ref
             if now - t0 >= 2.0:
@@ -280,6 +282,7 @@ class Radar:
             lat=rounded(t.lat, 5), lon=rounded(t.lon, 5),
             alt=rounded(t.alt / ft, 0), gs=rounded(t.gs / kts, 0),
             trk=rounded(t.trk, 1), vs=rounded(t.vs / fpm, 0),
+            ias=rounded(t.cas / kts, 0), mach=rounded(t.M, 2), squawk=squawk, selalt=selalt,
             shapes=self.shapes())
 
     @staticmethod

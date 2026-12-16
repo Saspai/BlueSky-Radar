@@ -1,8 +1,9 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import { typeInfo, airline, altColor, altRgb, ALT_GRADIENT, esc, titleCase } from './data.js';
+import { typeInfo, airline, altColor, altColor as altitudeColor, altRgb, ALT_GRADIENT, esc, titleCase } from './data.js';
 import { T, reason, lang, setLang } from './i18n.js';
 import { Planes, outline } from './planes.js';
 import { Space, inside, CEILING } from './space3d.js';
+import { FIELDS, PRESETS, TRANSITIONS, ALARMS, level, toPressure, transition, setPressure, tagLines, sample } from './tags.js';
 import { readAirwayFile, buildNetwork, traceAirway } from './airways.js';
 
 const $ = s => document.querySelector(s);
@@ -12,9 +13,10 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ------------------------------------------------------------------ settings
 const prefs = Object.assign({
-  base: 'dark', color: 'alt', labels: true, airports: true, waypoints: false, airways: true, live: false, awLevel: 'all', trail: 5, windFl: 340, d3: false, vex: 5, air2: false, air3: true, airKinds: ['ctr', 'tma', 'special', 'own'], airLow: 0, airHigh: 660, shapes: true, vectors: false,
+  base: 'dark', color: 'alt', labels: true, airports: true, waypoints: false, airways: true, live: false, awLevel: 'all', trail: 5, windFl: 340, d3: false, vex: 5, air2: false, air3: true, airKinds: ['ctr', 'tma', 'special', 'own'], airLow: 0, airHigh: 660, shapes: true, vectors: false, tag: PRESETS.normal[1], transition: 0,
 }, JSON.parse(localStorage.getItem('radar') || '{}'));
 const savePrefs = () => localStorage.setItem('radar', JSON.stringify(prefs));
+const at = (alt, a) => level(alt, a.lat, a.lon, prefs.transition).text;      // FL350 or A090
 const NO_FILTER = { altMin: 0, altMax: 600, gsMin: 0, gsMax: 700, text: '', type: '', airport: '', phase: '' };
 let filter = { ...NO_FILTER };
 
@@ -23,7 +25,7 @@ const S = {
   airports: [], byCode: new Map(), waypoints: [], wpBox: null,
   sel: null, flight: null, airport: null, airway: null, net: null, builtin: null, imports: {}, airlines: {}, routes: null, lastFlight: null, follow: false, hover: null,
   d3: false, areas: [], areaBox: null, area: null, stack: [], sketch: null,
-  panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
+  picks: new Map(), panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
 };
 
 // ----------------------------------------------------------------------- map
@@ -285,7 +287,7 @@ function drawTrails() {
   const now = S.live ? Date.now() / 1000 : S.snap.simt, period = minutes * 60, start = now - period;
   const strokes = new Map();                  // one path per colour and age: few canvas calls
   for (const a of S.ac.values()) {
-    if (!a.vis || a.id === S.sel || !a.trail.length) continue;   // the selected flight shows its full track
+    if (!a.vis || a.id === S.sel || S.picks.has(a.id) || !a.trail.length) continue;   // the selected flight shows its full track
     const mx = mercX(a.lo), my = mercY(a.la), shift = Math.round(mercX(c.lng) - mx);
     let px = (mx + shift) * size - left, py = my * size - top;
     if (px < -W || px > 2 * W || py < -H || py > 2 * H) continue;
@@ -336,7 +338,7 @@ function draw(now) {
     const f = clamp((now - a.t0) / a.dur, 0, S.live ? 1.6 : 1);   // real data may come late: keep flying
     a.la = a.la0 + (a.tla - a.la0) * f; a.lo = a.lo0 + (a.tlo - a.lo0) * f;
     a.dir = a.dir0 + (((a.trk - a.dir0 + 540) % 360) - 180) * Math.min(1, f);
-    a.vis = a.id === S.sel || (matches(a) && !(a.ground && zoom < 9.5));
+    a.vis = a.id === S.sel || S.picks.has(a.id) || (matches(a) && !(a.ground && zoom < 9.5));
     if (!a.vis) continue;
     const p = project(a.la, a.lo, S.d3 ? height(a) : 0);
     if (p.off || p.x < -40 || p.y < -40 || p.x > W + 40 || p.y > H + 40) continue;
@@ -345,6 +347,7 @@ function draw(now) {
   }
   if (S.d3) { screen.sort((a, b) => b.w - a.w); drawStalks(); }
   const sel = S.ac.get(S.sel);
+  for (const p of S.picks.values()) if (p.id !== S.sel) drawPick(p);
   if (sel) drawFlightPath(sel);
   drawTrails();
   drawRoutes();
@@ -362,7 +365,7 @@ function draw(now) {
   else { drawGhosts(size0);
   for (const a of screen) {
     if (a === sel) continue;
-    drawAircraft(a, size0, prefs.color === 'alt' ? altColor(a.alt) : '#ffc31f');
+    drawAircraft(a, size0, S.picks.get(a.id)?.color || (prefs.color === 'alt' ? altColor(a.alt) : '#ffc31f'));
   }
   if (sel && screen.includes(sel)) drawAircraft(sel, size0 * 1.15, '#ff4d4d');
   }
@@ -475,7 +478,7 @@ function drawSolid(size0, sel) {
   const list = [], RAD = Math.PI / 180;
   drawGhosts(size0, list);
   for (const a of screen) {
-    const hot = a === sel, color = hot ? [255, 77, 77] : prefs.color === 'alt' ? altRgb(a.alt) : [255, 195, 31], info = typeInfo(a.type, a.cat);
+    const hot = a === sel, pick = S.picks.get(a.id), color = hot ? [255, 77, 77] : pick ? rgb(pick.color) : prefs.color === 'alt' ? altRgb(a.alt) : [255, 195, 31], info = typeInfo(a.type, a.cat);
     drawVector(a, `rgb(${color})`);
     // The path is as steep on the screen as the exaggerated heights make it
     const climb = a.ground || a.gs < 40 ? 0 : clamp(Math.atan(prefs.vex * a.vs / (a.gs * 101.27)), -0.5, 0.5);
@@ -492,32 +495,43 @@ function bankOf(a, rate) {
   a.bank = (a.bank || 0) * 0.6 + bank * 0.4;
 }
 
+const widths = new Map();
+function textWidth(s, bold) {
+  const key = (bold ? '!' : '') + s.replace(/\d/g, '0');             // digits are equally wide, near enough
+  let w = widths.get(key);
+  if (w === undefined) {
+    if (widths.size > 5000) widths.clear();
+    ctx.font = bold ? `600 12px ${FONT}` : `11px ${FONT}`; widths.set(key, w = ctx.measureText(key.replace(/^!/, '')).width);
+  }
+  return w;
+}
 function drawLabels(zoom, sel) {
-  const always = a => a === sel || a === S.hover || a.own || S.conf.get(a.id)?.los;
+  const always = a => a === sel || a === S.hover || a.own || S.picks.has(a.id) || S.conf.get(a.id)?.los || ALARMS[a.squawk];
   const all = zoom >= 5.8 || screen.length <= 45;
   const full = zoom >= 8 || screen.length <= 20;
-  const order = a => (a === sel ? 0 : a === S.hover ? 1 : a.own ? 1.5 : S.conf.has(a.id) ? 2 : a.labeled ? 3 : 4);
+  const order = a => (a === sel ? 0 : a === S.hover ? 1 : S.picks.has(a.id) ? 1.2 : a.own ? 1.5 : S.conf.has(a.id) ? 2 : a.labeled ? 3 : 4);
   const list = screen.filter(a => all || always(a)).sort((a, b) => order(a) - order(b));
   const keep = new Set();
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
   for (const a of list) {
-    const lines = [a.id];
-    if (full || a === sel) lines.push(`${a.alt >= 6000 ? 'FL' + String(Math.round(a.alt / 100)).padStart(3, '0') : num(a.alt)}${a.vs > 200 ? '↑' : a.vs < -200 ? '↓' : ''} ${Math.round(a.gs)}`);
-    const w = lines.length > 1 ? 76 : a.id.length * 7.4 + 8, h = lines.length * 14 + 3;
+    const pick = S.picks.get(a.id), lines = full || a === sel || a === S.hover || pick ? tagLines(a, prefs.tag, v => at(v, a)) : [a.id];
+    const w = Math.max(...lines.map((l, i) => textWidth(l, !i))) + 10, h = lines.length * 14 + 3;
     // Try four sides and keep the previous one when it is still free
     const r = a.r + 4, sides = [[r, -h / 2], [-r - w, -h / 2], [-w / 2, r], [-w / 2, -r - h]];
     const tries = a.side ? [a.side, 0, 1, 2, 3] : [0, 1, 2, 3];
-    const side = tries.find(i => free(a.x + sides[i][0], a.y + sides[i][1], w, h)) ?? (a === sel || a === S.hover ? 0 : -1);
+    const side = tries.find(i => free(a.x + sides[i][0], a.y + sides[i][1], w, h)) ?? (a === sel || a === S.hover || pick ? 0 : -1);
     if (side < 0) continue;
     a.side = side; keep.add(a);
     const x = a.x + sides[side][0], y = a.y + sides[side][1];
     placed.push([x, y, w, h]);
-    const los = S.conf.get(a.id)?.los;
-    ctx.fillStyle = a === sel ? '#ffc31f' : los ? '#ff5c5c' : a.own ? '#7445d8' : 'rgba(17,21,28,.8)';
+    const red = S.conf.get(a.id)?.los || ALARMS[a.squawk], fill = pick ? pick.color : a === sel ? '#ffc31f' : red ? '#ff5c5c' : a.own ? '#7445d8' : 'rgba(17,21,28,.8)';
+    ctx.fillStyle = fill;
     ctx.beginPath(); ctx.roundRect(x, y, w, h, 4); ctx.fill();
-    const dark = a === sel || los;
+    if (a === sel && pick) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
+    const dark = a === sel || red || pick;
     ctx.font = `600 12px ${FONT}`; ctx.fillStyle = dark ? '#17130a' : '#fff'; ctx.fillText(lines[0], x + 5, y + 2);
-    if (lines[1]) { ctx.font = `11px ${FONT}`; ctx.fillStyle = dark ? '#17130a' : '#c3ccd8'; ctx.fillText(lines[1], x + 5, y + 16); }
+    ctx.font = `11px ${FONT}`; ctx.fillStyle = dark ? '#17130a' : '#c3ccd8';
+    for (let i = 1; i < lines.length; i++) ctx.fillText(lines[i], x + 5, y + 2 + i * 14);
   }
   for (const a of S.ac.values()) a.labeled = keep.has(a);
 }
@@ -531,6 +545,7 @@ function drawFlightPath(a) {
   ctx.lineCap = 'round';
   path(trail); ctx.strokeStyle = 'rgba(10,14,20,.55)'; ctx.lineWidth = 6; ctx.stroke();
   // Join points with the same colour into one stroke
+  const own = S.picks.get(a.id)?.color, altColor = own ? () => own : altitudeColor;
   ctx.lineWidth = 3;
   for (let i = 1; i < trail.length;) {
     const color = altColor(trail[i].alt);
@@ -554,6 +569,68 @@ function drawFlightPath(a) {
     ctx.fillStyle = i ? '#fff' : '#ffc31f'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#14181f'; ctx.stroke();
     text(w.name, p.x + 9, p.y, light() ? '#14283d' : '#fff', light() ? '#ffffffcc' : '#10151ccc');
   });
+}
+// ---- tracks of several aircraft at once, each in its own colour
+const PICK_COLORS = ['#4dd0e1', '#ff9e6d', '#b6e36b', '#f48fb1', '#9fa8ff', '#ffe082', '#80cbc4', '#d7a6f5', '#e0b48a', '#90caf9', '#f5f5f5', '#a5d6a7'];
+function togglePick(id, on) {
+  if (!S.ac.has(id) || S.picks.has(id) === on) return;
+  if (S.picks.has(id)) S.picks.delete(id);
+  else {
+    if (S.picks.size >= PICK_COLORS.length) return toast(T('最多同时显示 {0} 架的航迹', PICK_COLORS.length), true);
+    const used = new Set([...S.picks.values()].map(p => p.color)), p = { id, color: PICK_COLORS.find(c => !used.has(c)), trail: [] };
+    S.picks.set(id, p); loadPick(p);
+  }
+  showPicks();
+}
+// Clicked with Shift or ⌘: the flight that is open already belongs to the choice as well
+function addPick(id) {
+  if (S.sel && S.sel !== id && !S.picks.size) togglePick(S.sel, true);
+  togglePick(id);
+}
+function clearPicks() { if (S.picks.size) { S.picks.clear(); showPicks(); } }
+async function loadPick(p) {
+  const a = S.ac.get(p.id), live = S.live; p.trail = [];
+  const call = /^[A-Z0-9]{2,8}$/.test(a.call) ? a.call : '';
+  const d = await fetch(live ? `/api/live/flight?hex=${encodeURIComponent(a.hex)}&call=${call}` : `/api/flight?id=${encodeURIComponent(p.id)}`).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (S.picks.get(p.id) !== p || S.live !== live) return;
+  const end = d?.trail?.at(-1)?.[4] ?? -1;
+  p.trail = [...d?.trail || [], ...p.trail.filter(t => t[4] > end)]; S.dirty = true;
+}
+// Continue the tracks with what has come in since
+function growPicks() {
+  let gone = false;
+  for (const p of S.picks.values()) {
+    const a = S.ac.get(p.id); if (!a) { S.picks.delete(p.id); gone = true; continue; }
+    const end = p.trail.at(-1)?.[4] ?? -1;
+    for (let i = Math.max(0, a.trail.findIndex(t => t.t > end)); i < a.trail.length; i++) { const t = a.trail[i]; if (t.t > end) p.trail.push([t.lat, t.lon, t.alt, a.gs, t.t]); }
+  }
+  if (gone) showPicks();
+}
+function showPicks() {
+  const box = $('#picks'), n = S.picks.size; box.hidden = !n; S.dirty = true;
+  setHtml(box, `<span>${T('航迹（条）')} ${n}</span><button data-picks="fit">${T('全部显示')}</button><button data-picks="clear">${T('清除')}</button>${[...S.picks.values()].map(p => `<span class="pick" style="--c:${p.color}"><button data-flight="${esc(p.id)}">${esc(p.id)}</button><button data-unpick="${esc(p.id)}" aria-label="${T('移除 {0}', esc(p.id))}">×</button></span>`).join('')}`);
+  detail.querySelector('[data-act=pin]')?.setAttribute('aria-pressed', S.picks.has(S.sel));
+  if (S.panel === 'flights') renderPanel(true);
+}
+$('#picks').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.unpick) togglePick(b.dataset.unpick, false);
+  if (b.dataset.picks === 'clear') clearPicks();
+  if (b.dataset.picks === 'fit') {
+    const pts = [...S.picks.values()].flatMap(p => { const a = S.ac.get(p.id); return [...p.trail, [a.lat, a.lon]]; });
+    const lon0 = pts[0][1], la = pts.map(p => p[0]), lo = pts.map(p => lon0 + ((p[1] - lon0 + 540) % 360) - 180);
+    setFollow(false);
+    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: innerWidth > 760 ? { left: detail.hidden ? 80 : 400, right: 110, top: 130, bottom: 130 } : { left: 40, right: 70, top: 110, bottom: detail.hidden ? 110 : innerHeight * 0.55 }, maxZoom: 11, duration: 800 });
+  }
+});
+
+// Full track of a pinned aircraft, all in its own colour
+function drawPick(p) {
+  const a = S.ac.get(p.id); if (!a || a.la === undefined) return;
+  const pts = p.trail.map(t => xy(t[0], t[1], t[2])); pts.push(xy(a.la, a.lo, height(a)));
+  drawCurtain(a, p, p.color);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  path(pts); ctx.strokeStyle = 'rgba(10,14,20,.55)'; ctx.lineWidth = 5.5; ctx.stroke(); ctx.strokeStyle = p.color; ctx.lineWidth = 2.8; ctx.stroke();
 }
 const xy = (lat, lon, alt) => { const p = project(lat, lon, alt); return { x: p.x, y: p.y, off: p.off }; };
 
@@ -655,9 +732,10 @@ function onSnap(d) {
   S.lastSnap = now; S.snap = d;
   if (S.live) { if (d.epoch !== S.epoch) { S.epoch = d.epoch; S.simAc.clear(); S.framed = false; } S.simAc.clear(); S.trailEpoch = null; return; }
   if (d.epoch !== S.epoch) {        // another scenario was loaded
-    S.epoch = d.epoch; S.ac.clear(); S.framed = !!d.twin && S.keepView; S.keepView = false; select(null);
+    S.epoch = d.epoch; S.ac.clear(); clearPicks(); S.framed = !!d.twin && S.keepView; S.keepView = false; select(null);
   }
-  const own = new Map(d.twin?.own);
+  const own = new Map(d.twin?.own), q = JSON.stringify(d.twin?.qnh || []);
+  if (q !== S.qnhKey) { S.qnhKey = q; setPressure(d.twin?.qnh || []); }
   if (!!d.twin !== S.twin) { S.twin = !!d.twin; showMode(); renderPanel(true); }
   S.conf = new Map();
   for (const [a, b, t, dist, los] of d.conflicts) {
@@ -678,12 +756,14 @@ function onSnap(d) {
     a.simt = d.simt;
     a.lat = a.tla = lat; a.lon = a.tlo = lon; a.alt = d.alt[i]; a.gs = d.gs[i]; a.trk = d.trk[i]; a.vs = d.vs[i];
     a.type = d.type[i]; a.orig = d.orig[i]; a.dest = d.dest[i];
-    if (a.own && !own.has(id)) { a.trail = []; a.la0 = a.la = lat; a.lo0 = a.lo = lon; }   // back to its real position
+    a.ias = d.ias?.[i]; a.mach = d.mach?.[i]; a.squawk = d.squawk?.[i]; a.selalt = d.selalt?.[i];
+    if (a.own && !own.has(id)) { a.trail = []; a.la0 = a.la = lat; a.lo0 = a.lo = lon; const p = S.picks.get(id); if (p) loadPick(p); }   // back to its real position
     a.own = own.has(id); a.real = own.get(id) || null;
     extendTrail(a, d.simt);
   });
   if (S.trailEpoch !== d.epoch) { S.trailEpoch = d.epoch; loadTrails(); }
   if (S.sel && !S.ac.has(S.sel)) { toast(T('{0} 已离开仿真', S.sel)); select(null); }
+  growPicks();
   if (!S.framed && d.twin) { S.framed = true; frameArea(d.twin); }
   if (!S.framed && d.id.length) { S.framed = true; frameTraffic(); }
   S.dirty = true;
@@ -834,18 +914,30 @@ addEventListener('click', e => {
   const el = e.target.closest('[data-flight],[data-airport],[data-goto],[data-airway]');
   if (!el) return;
   $('#results').hidden = true;
-  if (el.dataset.flight) select(el.dataset.flight, true);
+  if (el.dataset.flight && (e.shiftKey || e.metaKey)) addPick(el.dataset.flight);
+  else if (el.dataset.flight) select(el.dataset.flight, true);
   else if (el.dataset.airway) { selectAirway(el.dataset.airway); fitAirway(); }
   else if (el.dataset.airport) selectAirport(el.dataset.airport, true);
   else { const [la, lo] = el.dataset.goto.split(',').map(Number); setFollow(false); map.flyTo({ center: [lo, la], zoom: 9, duration: 900 }); }
 });
 
 // -------------------------------------------------------------------- panels
-const TITLES = { space: T('空域与 3D'), layers: T('地图与图层'), filters: T('筛选航班'), flights: T('航班'), conflicts: T('冲突告警'), console: T('BlueSky 命令'), scenarios: T('加载场景') };
+const TITLES = { tag: T('标牌与高度'), space: T('空域与 3D'), layers: T('地图与图层'), filters: T('筛选航班'), flights: T('航班'), conflicts: T('冲突告警'), console: T('BlueSky 命令'), scenarios: T('加载场景') };
 const check = (key, label) => `<label class="check"><input type="checkbox" data-pref="${key}" ${prefs[key] ? 'checked' : ''}>${label}</label>`;
 let sortKey = 'id';
 
 const VIEWS = {
+  tag: () => {
+    const same = p => JSON.stringify(Object.entries(p).sort()) === JSON.stringify(Object.entries(prefs.tag).filter(v => v[1]).sort());
+    const c = map.getCenter(), auto = transition(c.lat, c.wrap().lng);
+    return `<div class="pad">
+      <div class="tag-sample">${sample(prefs.tag).map((l, i) => i ? `<span>${esc(l)}</span>` : `<b>${esc(l)}</b>`).join('')}</div>
+      <div class="seg">${Object.entries(PRESETS).map(([k, [name, p]]) => `<button data-preset="${k}" class="${same(p) ? 'on' : ''}">${name}</button>`).join('')}</div>
+      <div class="field"><small>${T('每项内容放在第几行；航班号总在第 1 行')}</small><div class="tag-fields">${Object.entries(FIELDS).map(([k, [name, eg]]) => `<label><span>${name}<small>${esc(eg)}</small></span><select data-tag="${k}" aria-label="${name}">${[0, 1, 2, 3, 4].map(n => `<option value="${n}" ${(prefs.tag[k] || 0) === n ? 'selected' : ''}>${n ? T('第 {0} 行', n) : T('隐藏')}</option>`).join('')}</select></label>`).join('')}</div>
+        <small>${T('地图放大后显示完整标牌，缩小时只显示航班号。没有数据的项目会自动省略；模拟生成的飞机没有 ASSR 编码。')}</small></div>
+      <label class="field"><small>${T('过渡高度：以上显示 FL350，以下显示 A090')}</small><select data-transition>${TRANSITIONS.map(v => `<option value="${v}" ${+prefs.transition === v ? 'selected' : ''}>${v ? `${num(v)} ft` : T('按地区自动（此处 {0} ft）', num(auto))}</option>`).join('')}</select>
+        <small>${T('FL 按标准气压 1013 hPa；A 用附近低空飞机设定的 QNH 修正。各地的自动值是常用值，个别机场不同。')}</small></label></div>`;
+  },
   space: () => spacePanel(),
   layers: () => `<div class="pad">
     <div class="field"><small>${T('底图')}</small><div class="basemaps">${Object.entries(BASES).map(([k, v]) => `<button data-base="${k}" aria-pressed="${prefs.base === k}">${v}</button>`).join('')}</div></div>
@@ -853,7 +945,7 @@ const VIEWS = {
     <div><div class="legend" style="background:${ALT_GRADIENT}"></div><div class="legend-text"><span>${T('地面')}</span><span>FL215</span><span>FL430</span></div></div>
     <div class="field"><small>${T(S.live ? '实时航迹' : '实时航迹（仿真时间）')}</small><div class="seg">${Object.entries(TRAILS).map(([k, v]) => `<button data-trail="${k}" class="${+prefs.trail === +k ? 'on' : ''}">${v}</button>`).join('')}</div></div>
     ${S.live ? '' : windField()}
-    ${check('labels', T('航班标签'))}${check('airports', T('机场'))}${check('waypoints', T('航路点（放大后显示）'))}${check('airways', T('航路'))}
+    <div class="basemaps"><span class="mid">${check('labels', T('航班标签'))}</span><button data-panel-go="tag">${T('自定义标牌…')}</button></div>${check('airports', T('机场'))}${check('waypoints', T('航路点（放大后显示）'))}${check('airways', T('航路'))}
     <div class="seg">${Object.entries(AW_LEVELS).map(([k, v]) => `<button data-aw="${k}" class="${prefs.awLevel === k ? 'on' : ''}">${v}</button>`).join('')}</div>${check('vectors', T('1 分钟预测线'))}${S.live ? '' : check('shapes', T('场景区域'))}
     <div class="field"><small>${T('导入航路文件')}</small><button data-act="pick-file">${T('选择文件…')}</button>
       <small>${T('支持 GeoJSON、CSV（列：airway, seq, fix, lat, lon）和 X-Plane awy.dat（640 格式），也可以直接拖到地图上。')}</small></div>
@@ -877,8 +969,8 @@ const VIEWS = {
     const simOnly = S.live ? '' : `<label class="check"><input type="checkbox" data-autoroute ${S.snap?.autoroute ? 'checked' : ''}><span>${T('有目的地的航班自动沿航路飞行')}<small style="display:block">${T('目前 {0} 架在航路上', S.snap?.onairway || 0)}</small></span></label><div class="field"><small>${T('在当前地图范围内按真实航线生成航班')}</small><div class="basemaps"><button data-populate="50">${T('生成 {0} 架', 50)}</button><button data-populate="200">${T('生成 {0} 架', 200)}</button></div></div>`;
     const mine = S.twin && !S.live && (S.snap.twin.own.length || S.snap.twin.gone)
       ? `<div class="field"><small>${T('已自定义 {0} 架', S.snap.twin.own.length)}${S.snap.twin.gone ? T('，移除 {0} 架', S.snap.twin.gone) : ''}</small>${S.snap.twin.own.length ? `<div class="chips">${S.snap.twin.own.map(([id]) => `<button data-flight="${esc(id)}">${esc(id)}</button>`).join('')}</div>` : ''}<button data-real-all>${T('全部恢复实时数据')}</button></div>` : '';
-    return `<div class="pad">${mine}${simOnly}<div class="seg">${Object.entries(sorts).map(([k, v]) => `<button data-sort="${k}" class="${k === sortKey ? 'on' : ''}">${v}</button>`).join('')}</div></div>`
-      + (list.slice(0, 200).map(a => `<button class="row ${a.id === S.sel ? 'sel' : ''}" data-flight="${esc(a.id)}"><span>${esc(a.id)}<small>${esc(flightSub(a))}</small></span><span class="num">${num(a.alt)} ft<small>${Math.round(a.gs)} kt</small></span></button>`).join('')
+    return `<div class="pad">${mine}${simOnly}<div class="seg">${Object.entries(sorts).map(([k, v]) => `<button data-sort="${k}" class="${k === sortKey ? 'on' : ''}">${v}</button>`).join('')}</div><small>${T('按住 Shift 或 ⌘ 点击飞机，可同时显示多条航迹；按住 Shift 拖动可框选。')}</small></div>`
+      + (list.slice(0, 200).map(a => `<button class="row ${a.id === S.sel ? 'sel' : ''}" ${S.picks.has(a.id) ? `style="box-shadow:inset 4px 0 ${S.picks.get(a.id).color}"` : ''} data-flight="${esc(a.id)}"><span>${esc(a.id)}<small>${esc(flightSub(a))}</small></span><span class="num">${a.ground ? T('地面') : at(a.alt, a)}<small>${Math.round(a.gs)} kt</small></span></button>`).join('')
         || `<div class="empty">${T('没有符合条件的航班')}</div>`)
       + (list.length > 200 ? `<div class="empty">${T('共 {0} 架，显示前 200 架', list.length)}</div>` : '');
   },
@@ -936,6 +1028,8 @@ panel.addEventListener('click', e => {
   const d = b.dataset;
   spaceClick(d);
   if (d.base) { setBase(d.base); renderPanel(true); }
+  if (d.panelGo) return openPanel(d.panelGo);
+  if (d.preset) { prefs.tag = { ...PRESETS[d.preset][1] }; prefs.labels = true; savePrefs(); S.dirty = true; renderPanel(true); }
   if (d.color) { prefs.color = d.color; savePrefs(); S.dirty = true; renderPanel(true); }
   if (d.populate) populate(+d.populate);
   if ('realAll' in d) control('real').then(ok => { if (ok) { toast(T('全部飞机已恢复实时数据')); setTimeout(() => renderPanel(true), 500); } });
@@ -966,6 +1060,8 @@ panel.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
   spaceInput(t);
   if (d.pref) { prefs[d.pref] = t.checked; savePrefs(); S.dirty = true; loadWaypoints(); styleAirways(); }
+  if (d.tag) { prefs.tag = { ...prefs.tag, [d.tag]: +t.value }; prefs.labels = true; savePrefs(); S.dirty = true; renderPanel(true); panel.querySelector(`[data-tag=${d.tag}]`)?.focus(); }
+  if ('transition' in d) { prefs.transition = +t.value; savePrefs(); S.dirty = true; renderFlight(); renderLive(); }
   if ('autoroute' in d) control('autoroute', t.checked);
   if ('wind' in d) control('wind', t.checked);
   if ('cd' in d) control('cd', t.checked);
@@ -1010,13 +1106,13 @@ function select(id, pan = false) {
   detail.innerHTML = `
     <div class="head"><div><h2>${esc(id)}</h2>${esc([carrier(id), info.name ? T('{0}（{1}）', info.name, a.type) : a.type].filter(Boolean).join(' · '))}</div><button class="x" data-act="close" aria-label="${T('关闭')}">×</button></div>
     <div id="d-live"></div>
-    <div class="actions"><button data-act="follow" aria-pressed="false">${T('跟随')}</button><button data-act="center">${T('居中')}</button><button data-act="whole">${T('查看全程')}</button></div>
+    <div class="actions"><button data-act="follow" aria-pressed="false">${T('跟随')}</button><button data-act="center">${T('居中')}</button><button data-act="whole">${T('查看全程')}</button><button data-act="pin" aria-pressed="${S.picks.has(a.id)}" title="${T('保留这条航迹，再选其他飞机')}">${T('多选')}</button></div>
     <div id="d-grid" class="grid"></div>
     <h3>${T('高度与地速')}</h3><canvas class="chart" id="d-chart"></canvas>
     <div class="keys"><span><i style="background:#4fc3f7"></i>${T('高度')}</span><span><i style="background:#ffc31f"></i>${T('地速')}</span></div>
     <h3>${T('管制指令')}</h3>
     <div class="cmds">
-      <form data-cmd="ALT"><small>${T('高度 ft')}</small><input inputmode="numeric" placeholder="FL300" aria-label="${T('目标高度')}"></form>
+      <form data-cmd="ALT"><small>${T('高度（指令）')}</small><input placeholder="${T('FL300 或 A090')}" aria-label="${T('目标高度')}"></form>
       <form data-cmd="SPD"><small>${T('速度 kt')}</small><input inputmode="decimal" placeholder="280" aria-label="${T('目标速度')}"></form>
       <form data-cmd="HDG"><small>${T('航向 °')}</small><input inputmode="numeric" placeholder="090" aria-label="${T('目标航向')}"></form>
       <form data-cmd="DEST" style="grid-column:1/-1"><small>${T('目的地（机场或航路点）')}</small><input placeholder="${T('例如 EHAM')}" aria-label="${T('目的地')}"></form>
@@ -1027,6 +1123,12 @@ function select(id, pan = false) {
   renderFlight(); loadFlight();
 }
 
+// FL350 or A090 in large type, with the feet, metres and the pressure that was used
+function altCell(a, cell) {
+  if (a.ground) return cell(T('高度'), T('地面'));
+  const l = level(a.alt, a.lat, a.lon, prefs.transition);
+  return cell(T('高度'), l.text, `${num(l.ft)} ft · ${T('{0} 米', num(l.ft * 0.3048))}${l.qnh ? `<br>QNH ${Math.round(l.qnh)}` : ''}`);
+}
 const setHtml = (el, html) => { if (el && el._html !== html) { el._html = html; el.innerHTML = html; } };
 function renderFlight() {
   const a = S.ac.get(S.sel), f = S.flight; if (!a || S.live) return;
@@ -1045,21 +1147,21 @@ function renderFlight() {
   const c = S.conf.get(a.id);
   const t = f?.twin, off = a.real ? distNm(a.lat, a.lon, a.real[0], a.real[1]) : 0;
   const twin = !S.twin || !t ? '' : t.own
-    ? `<div class="twin-state own"><span><b>${T('自定义飞行')}</b><small>${a.real ? T('偏离真实位置 {0} 海里，真实高度 {1} ft', off < 10 ? off.toFixed(1) : num(off), num(a.real[2])) : T('真实飞机已无信号')}</small></span><button data-act="real">${T('恢复实时')}</button></div>`
+    ? `<div class="twin-state own"><span><b>${T('自定义飞行')}</b><small>${a.real ? T('偏离真实位置 {0} 海里，真实高度 {1}', off < 10 ? off.toFixed(1) : num(off), at(a.real[2], a)) : T('真实飞机已无信号')}</small></span><button data-act="real">${T('恢复实时')}</button></div>`
     : `<div class="twin-state"><span><b>${T('跟随实时数据')}</b><small>${T('下达任何指令后，改为按指令飞行')}</small></span></div>`;
   const alert = c ? `<div class="alert ${c.los ? '' : 'warn'}">${T(c.los ? '已与 {0} 丢失安全间隔' : '将与 {0} 在 {1} 秒后接近至 {2} 海里', `<button data-flight="${esc(c.other)}">${esc(c.other)}</button>`, Math.max(0, c.t), c.dist)}</div>` : '';
   setHtml($('#d-live'), `${twin}<div class="route"><div>${end(a.orig, S.twin ? T('未知') : T('未设置起飞地'))}</div><span aria-hidden="true">✈</span><div>${end(a.dest, S.twin ? T('未知') : T('未设置目的地'))}</div></div>${progress}${sub}${alert}`);
   const cell = (k, v, s = '') => `<div><small>${k}</small><b>${v}</b><small>${s}</small></div>`;
-  setHtml($('#d-grid'), cell(T('高度'), `${num(a.alt)} ft`, T('{0} 米', num(a.alt * 0.3048)))
+  setHtml($('#d-grid'), altCell(a, cell)
     + cell(T('垂直速度'), `${a.vs > 0 ? '+' : ''}${num(a.vs)} fpm`, a.vs > 200 ? T('爬升') : a.vs < -200 ? T('下降') : T('平飞'))
     + cell(T('地速'), `${Math.round(a.gs)} kt`, T('{0} 公里/时', num(a.gs * 1.852)))
     + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, f ? T('航向 {0}°', String(f.hdg % 360).padStart(3, '0')) : '')
     + cell(T('指示空速'), f ? `${f.cas} kt` : '…', f ? T('马赫 {0}', f.mach.toFixed(2)) : '')
-    + airCell(a) + (f?.wind ? cell(T('风'), `${String(f.wind[0]).padStart(3, '0')}° / ${f.wind[1]} kt`, Math.abs(f.wind[2]) < 3 ? T('侧风') : T(f.wind[2] > 0 ? '顺风 {0} kt' : '逆风 {0} kt', Math.abs(f.wind[2]))) + cell(T('真空速'), `${f.tas} kt`, T('地速 {0} kt', Math.round(a.gs))) : '')
-    + cell(T('指令高度'), f ? `${num(f.selalt)} ft` : '…', f ? (t && !t.own ? T('真实数据') : f.lnav ? T('沿航路飞行') : T('按航向飞行')) : ''));
+    + (a.squawk ? cell(T('应答机'), esc(a.squawk), ALARMS[a.squawk] || 'ASSR') : '') + airCell(a) + (f?.wind ? cell(T('风'), `${String(f.wind[0]).padStart(3, '0')}° / ${f.wind[1]} kt`, Math.abs(f.wind[2]) < 3 ? T('侧风') : T(f.wind[2] > 0 ? '顺风 {0} kt' : '逆风 {0} kt', Math.abs(f.wind[2]))) + cell(T('真空速'), `${f.tas} kt`, T('地速 {0} kt', Math.round(a.gs))) : '')
+    + cell(T('指令高度'), f ? at(t && !t.own ? a.selalt ?? f.selalt : f.selalt, a) : '…', f ? (t && !t.own ? T('真实数据') : f.lnav ? T('沿航路飞行') : T('按航向飞行')) : ''));
   if (!f) return;
   drawChart(f.trail);
-  setHtml($('#d-wps'), f.route.wps.length ? `<h3>${T('航路')}</h3>${f.via ? `<div class="via">${esc(f.via)}</div>` : ''}<ol class="wps">${f.route.wps.map((w, i) => `<li class="${i === f.route.active ? 'act' : ''}"><span>${esc(w.name)}</span><span>${w.alt ? num(w.alt) + ' ft' : ''}</span></li>`).join('')}</ol>` : '');
+  setHtml($('#d-wps'), f.route.wps.length ? `<h3>${T('航路')}</h3>${f.via ? `<div class="via">${esc(f.via)}</div>` : ''}<ol class="wps">${f.route.wps.map((w, i) => `<li class="${i === f.route.active ? 'act' : ''}"><span>${esc(w.name)}</span><span>${w.alt ? level(w.alt, w.lat, w.lon, prefs.transition).text : ''}</span></li>`).join('')}</ol>` : '');
 }
 
 function drawChart(trail) {
@@ -1077,7 +1179,7 @@ function drawChart(trail) {
     g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = 'round'; g.stroke();
   }
   const peak = k => num(Math.max(...trail.map(p => p[k])));
-  g.fillText(T('最高 {0} ft · 最快 {1} kt', peak(2), peak(3)), 0, 10);
+  g.fillText(T('最高 {0} · 最快 {1} kt', `FL${String(Math.round(Math.max(...trail.map(p => p[2])) / 100)).padStart(3, '0')}`, peak(3)), 0, 10);
   const m = Math.round((t1 - t0) / 60), label = m ? T('近 {0} 分钟', m) : T('近 {0} 秒', t1 - t0);
   g.textAlign = 'right'; g.fillText(label, w, 10);
 }
@@ -1130,7 +1232,7 @@ function renderAirport() {
   const dep = all.filter(a => a.orig === S.airport).map(a => [a, d(a)]).sort((x, y) => x[1] - y[1]);
   const list = (title, rows, f) => `<h3>${T('{0}（{1}）', title, rows.length)}</h3>${rows.slice(0, 30).map(f).join('') || `<div class="empty">${T('暂无航班')}</div>`}`;
   setHtml($('#d-ap'), list(T('到达'), arr, ([a, n]) => row(a, `${a.gs > 30 ? T('约 {0} 分', Math.round(n / a.gs * 60)) : '—'}<small>${T('{0} 海里', num(n))}</small>`))
-    + list(T('出发'), dep, ([a, n]) => row(a, `${num(a.alt)} ft<small>${T('{0} 海里', num(n))}</small>`)));
+    + list(T('出发'), dep, ([a, n]) => row(a, `${a.ground ? T('地面') : at(a.alt, a)}<small>${T('{0} 海里', num(n))}</small>`)));
 }
 
 detail.addEventListener('click', e => {
@@ -1140,6 +1242,7 @@ detail.addEventListener('click', e => {
   switch (b.dataset.act) {
     case 'close': select(null); break;
     case 'follow': setFollow(!S.follow); break;
+    case 'pin': togglePick(S.sel); break;
     case 'center': if (a) map.flyTo({ center: [a.lon, a.lat], duration: 700 }); break;
     case 'real': control('real', S.sel).then(ok => { if (ok) { toast(T('{0} 已恢复实时数据', S.sel)); setTimeout(loadFlight, 400); } }); break;
     case 'lnav': routeFlight(S.sel, { mode: 'resume' }); break;
@@ -1171,9 +1274,10 @@ detail.addEventListener('submit', async e => {
   e.preventDefault();
   const i = e.target.querySelector('input'), v = i.value.trim().toUpperCase();
   if (e.target.dataset.cmd === 'DEST') { if (!/^[A-Z0-9]{2,8}$/.test(v)) return toast(T('请输入机场或航路点代码'), true); }
-  else if (!/^(FL)?\d+(\.\d+)?$/.test(v)) return toast(T('请输入数字，例如 280 或 FL300'), true);
-  const cmd = `${e.target.dataset.cmd} ${S.sel} ${v}`;
-  if (await command(cmd)) { i.value = ''; toast(T('已发送：{0}', cmd)); loadFlight(); }
+  else if (!(e.target.dataset.cmd === 'ALT' ? /^(FL|A)?\d+$/ : /^\d+(\.\d+)?$/).test(v)) return toast(T('请输入数字，例如 280、FL300 或 A090'), true);
+  const ac = S.ac.get(S.sel), goal = e.target.dataset.cmd === 'ALT' && ac ? toPressure(v, ac.lat, ac.lon, prefs.transition) : v;
+  const cmd = `${e.target.dataset.cmd} ${S.sel} ${goal}`;
+  if (await command(cmd)) { i.value = ''; toast(T('已发送：{0}', `${e.target.dataset.cmd} ${S.sel} ${v}`)); loadFlight(); }
 });
 
 const nmWide = z => W * (2 * Math.PI * 6378137 / 512 / 1852) * Math.cos(map.getCenter().lat * Math.PI / 180) / 2 ** z;     // width of the screen
@@ -1252,7 +1356,7 @@ function drawTrails3() {
   const minutes = +prefs.trail; if (!minutes || !(S.snap || S.live) || !space.matrix) return;
   const now = S.live ? Date.now() / 1000 : S.snap.simt, period = minutes * 60, start = now - period, strokes = new Map();
   for (const a of screen) {
-    if (a.id === S.sel) continue;
+    if (a.id === S.sel || S.picks.has(a.id)) continue;
     const t = a.trail, step = Math.max(1, Math.ceil(t.length / 90));
     let prev = a;
     for (let i = t.length - 1; i >= 0 && t[i].t >= start; i -= step) {
@@ -1269,11 +1373,11 @@ function drawTrails3() {
   for (const [c, set] of strokes) set.forEach((line, age) => { ctx.globalAlpha = [0.85, 0.62, 0.4, 0.2][age]; ctx.strokeStyle = c; ctx.stroke(line); });
   ctx.globalAlpha = 1;
 }
-// Wall between the flown track of the selected flight and the ground
-function drawCurtain(a, f) {
+// Wall between the flown track of a selected flight and the ground
+function drawCurtain(a, f, color = S.picks.get(a.id)?.color || '#ffc31f') {
   if (!S.d3) return;
   const pts = [...f.trail, [a.la, a.lo, height(a)]], step = Math.ceil(pts.length / 150);
-  ctx.fillStyle = '#ffc31f'; ctx.globalAlpha = 0.16; ctx.beginPath();
+  ctx.fillStyle = color; ctx.globalAlpha = 0.16; ctx.beginPath();
   for (let i = pts.length - 1; i > 0; i -= step) {
     const p = pts[i], q = pts[Math.max(0, i - step)], c = [xy(p[0], p[1], p[2]), xy(q[0], q[1], q[2]), xy(q[0], q[1], 0), xy(p[0], p[1], 0)];
     if (c.some(v => v.off)) continue;
@@ -1413,7 +1517,7 @@ function selectArea(a, found, spot) {
 function renderArea() {
   const a = S.area; if (!a || pointerDown) return;
   const list = [...S.ac.values()].filter(x => !x.ground && x.alt >= a.lo && x.alt <= a.hi && x.lat >= a.b[0] && x.lat <= a.b[2] && inside(a.p, wrapTo(x.lon, a.b), x.lat)).sort((x, y) => y.alt - x.alt);
-  setHtml($('#d-inside'), `<h3>${T('空域内的飞机（{0}）', list.length)}</h3>${list.slice(0, 40).map(x => `<button class="row" data-flight="${esc(x.id)}"><span>${esc(x.id)}<small>${esc(flightSub(x))}</small></span><span class="num">${num(x.alt)} ft<small>${Math.round(x.gs)} kt</small></span></button>`).join('') || `<div class="empty">${T('目前没有飞机')}</div>`}`);
+  setHtml($('#d-inside'), `<h3>${T('空域内的飞机（{0}）', list.length)}</h3>${list.slice(0, 40).map(x => `<button class="row" data-flight="${esc(x.id)}"><span>${esc(x.id)}<small>${esc(flightSub(x))}</small></span><span class="num">${at(x.alt, x)}<small>${Math.round(x.gs)} kt</small></span></button>`).join('') || `<div class="empty">${T('目前没有飞机')}</div>`}`);
 }
 function airCell(a) {
   if (!airOn() || a.ground) return '';
@@ -1503,7 +1607,9 @@ const hitAirway = pt => prefs.airways && map.getLayer('airways') &&
 const hitAirport = pt => airportHits.find(h => Math.hypot(h[0] - pt.x, h[1] - pt.y) < 10)?.[2];
 map.on('click', e => {
   if (S.sketch) return sketchPoint(e.lngLat);
-  const a = hit(e.point); if (a) return select(a.id);
+  const a = hit(e.point), more = e.originalEvent.shiftKey || e.originalEvent.metaKey;
+  if (more) { if (a) addPick(a.id); return; }
+  if (a) return select(a.id);
   const p = hitAirport(e.point); if (p) return selectAirport(p[0]);
   const found = S.d3 && airOn() ? areasAtPointer(e) : [];           // in 3D airways lie under the airspaces
   if (found.length) return selectArea(found[0], found, e.lngLat);
@@ -1512,13 +1618,30 @@ map.on('click', e => {
   if (flat.length) return selectArea(flat[0], flat, e.lngLat);
   select(null);
 });
+// Drag with Shift: all aircraft in the box
+map.boxZoom.disable();
+map.on('mousedown', e => {
+  if (!e.originalEvent.shiftKey || e.originalEvent.button || S.sketch) return;
+  e.preventDefault();                         // the map stays where it is
+  const box = $('#box'), p = e.point;
+  const area = q => [Math.min(p.x, q.clientX), Math.min(p.y, q.clientY), Math.abs(q.clientX - p.x), Math.abs(q.clientY - p.y)];
+  const move = q => { const [x, y, w, h] = area(q); box.hidden = w + h < 8; box.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; };
+  const up = q => {
+    removeEventListener('mousemove', move); removeEventListener('mouseup', up); box.hidden = true;
+    const [x, y, w, h] = area(q); if (w + h < 8) return;
+    const found = screen.filter(a => a.x >= x && a.x <= x + w && a.y >= y && a.y <= y + h && !S.picks.has(a.id)), room = PICK_COLORS.length - S.picks.size;
+    found.slice(0, room).forEach(a => togglePick(a.id, true));
+    if (found.length > room) toast(T('框内有 {0} 架，最多同时显示 {1} 架的航迹', found.length, PICK_COLORS.length), true);
+  };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+});
 map.on('mousemove', e => {
   const a = hit(e.point), p = a ? null : hitAirport(e.point), tip = $('#tip');
   S.hover = a; S.dirty = true;
   map.getCanvas().style.cursor = a || p ? 'pointer' : '';
   tip.hidden = !(a && a.id !== S.sel) && !p;
   if (tip.hidden) return;
-  tip.innerHTML = a ? `<b>${esc(a.id)}</b> ${esc(typeInfo(a.type, a.cat).name || a.type)}<br><small>${num(a.alt)} ft · ${Math.round(a.gs)} kt${a.orig || a.dest ? ` · ${esc(a.orig || '?')} → ${esc(a.dest || '?')}` : ''}</small>`
+  tip.innerHTML = a ? `<b>${esc(a.id)}</b> ${esc(typeInfo(a.type, a.cat).name || a.type)}<br><small>${a.ground ? T('地面') : at(a.alt, a)} · ${Math.round(a.gs)} kt${a.squawk ? ` · ${esc(a.squawk)}` : ''}${a.orig || a.dest ? ` · ${esc(a.orig || '?')} → ${esc(a.dest || '?')}` : ''}</small>`
     : `<b>${esc(p[0])}</b> ${esc(titleCase(p[1]))}`;
   tip.style.left = `${Math.min(e.point.x + 18, W - tip.offsetWidth - 8)}px`;
   tip.style.top = `${Math.min(e.point.y + 18, H - tip.offsetHeight - 8)}px`;
@@ -1541,7 +1664,7 @@ addEventListener('keydown', e => {
   if (e.target.matches('input, select')) return;
   if (e.key === '/') { e.preventDefault(); $('#search').focus(); }
   if (e.key === 'Escape' && S.sketch) return stopSketch();
-  if (e.key === 'Escape') S.panel ? openPanel(S.panel) : select(null);
+  if (e.key === 'Escape') S.panel ? openPanel(S.panel) : S.sel || S.airport || S.airway || S.area ? select(null) : clearPicks();
   if (e.key === ' ' && !S.live && !S.twin && !e.target.matches('button')) { e.preventDefault(); $('#play').click(); }
 });
 
@@ -1577,7 +1700,7 @@ function setArea() {
 $('#twin-area').onclick = async () => { if (await setArea()) toast(areaCapped ? T('范围最大为 250 海里，已取画面中心') : T('仿真范围已更新')); };
 function setMode(live) {
   if (live === S.live) return;
-  select(null);
+  select(null); clearPicks();
   if (['conflicts', 'console', 'scenarios'].includes(S.panel)) openPanel(S.panel);
   S.live = prefs.live = live; savePrefs();
   if (live) { S.simAc = S.ac; S.ac = new Map(); S.conf = new Map(); } else { S.ac = S.simAc; S.simAc = null; }
@@ -1628,6 +1751,7 @@ async function fetchLive() {
 function onLive(d) {
   const now = performance.now(), time = Date.now() / 1000, dur = (d.every > 10 ? 15 : d.every) * 1000;
   const names = new Map([...S.ac.values()].map(a => [a.hex, a]));
+  setPressure(d.qnh); S.qnhKey = null;
   for (const r of d.ac) {
     const age = Math.min(90, r.age + d.wait);
     let a = names.get(r.hex);
@@ -1651,10 +1775,12 @@ function onLive(d) {
     const gap = seen - (a.seen || seen);
     if (typeof r.turn === 'number') bankOf(a, r.turn); else if (gap > 1 && a.trk !== undefined) bankOf(a, gap > 20 ? 0 : ((r.trk - a.trk + 540) % 360 - 180) / gap);
     Object.assign(a, r, { type, reg: r.reg || a.reg, desc: r.desc || a.desc, seen: Math.max(seen, a.seen || 0) });
+    if (a.route) [a.orig, a.dest] = a.route;                 // looked up for this flight alone
     if (!a.trail.length || seen > a.trail.at(-1).t) extendTrail(a, seen);
   }
   for (const [id, a] of S.ac) if (time - a.seen > (d.every > 10 ? 200 : 75)) S.ac.delete(id);
   if (S.sel && !S.ac.has(S.sel)) { toast(T('{0} 的信号已丢失', S.sel)); select(null); }
+  growPicks();
   S.dirty = true;
   $('#ntotal').textContent = S.ac.size;
   setHtml($('#live-info'), `${T('数据：')}<a href="${esc(d.link)}" target="_blank" rel="noopener">${esc(d.source)}</a><small>${d.every > 10 ? T('每分钟更新，放大后更快') : T('每 {0} 秒更新', d.every)}</small>`);
@@ -1665,9 +1791,9 @@ async function showLive(a) {
   const info = typeInfo(a.type, a.cat);
   S.flight = { id: a.id, trail: [], route: { active: -1, wps: [] } };
   detail.innerHTML = `
-    <div class="head"><div><h2>${esc(a.id)}</h2>${esc([carrier(a.id), a.desc ? titleCase(a.desc) : info.name, a.reg].filter(Boolean).join(' · ')) || T('机型未知')}</div><button class="x" data-act="close" aria-label="${T('关闭')}">×</button></div>
+    <div class="head"><div><h2>${esc(a.id)}</h2>${esc([carrier(a.id), a.desc ? titleCase(a.desc) : info.name, a.type, a.reg].filter(Boolean).join(' · ')) || T('机型未知')}</div><button class="x" data-act="close" aria-label="${T('关闭')}">×</button></div>
     <div id="d-live"><div class="empty">${T('正在查询航线…')}</div></div>
-    <div class="actions"><button data-act="follow" aria-pressed="false">${T('跟随')}</button><button data-act="center">${T('居中')}</button><button data-act="whole">${T('查看全程')}</button></div>
+    <div class="actions"><button data-act="follow" aria-pressed="false">${T('跟随')}</button><button data-act="center">${T('居中')}</button><button data-act="whole">${T('查看全程')}</button><button data-act="pin" aria-pressed="${S.picks.has(a.id)}" title="${T('保留这条航迹，再选其他飞机')}">${T('多选')}</button></div>
     <div id="d-grid" class="grid"></div>
     <h3>${T('高度与地速')}</h3><canvas class="chart" id="d-chart"></canvas>
     <div class="keys"><span><i style="background:#4fc3f7"></i>${T('高度')}</span><span><i style="background:#ffc31f"></i>${T('地速')}</span></div>
@@ -1681,7 +1807,9 @@ async function showLive(a) {
     const { orig: o, dest: t } = route, whole = distNm(o.lat, o.lon, t.lat, t.lon);
     if (distNm(o.lat, o.lon, a.lat, a.lon) + distNm(a.lat, a.lon, t.lat, t.lon) > whole * 1.2 + 80) route = null;
   }
-  a.orig = route?.orig.code || ''; a.dest = route?.dest.code || '';
+  const end = code => { const p = S.byCode.get(code); return p && { code, iata: '', name: titleCase(p[1]), lat: p[2], lon: p[3] }; };
+  if (route) { a.route = [route.orig.code, route.dest.code]; [a.orig, a.dest] = a.route; }
+  else if (end(a.orig) && end(a.dest)) route = { orig: end(a.orig), dest: end(a.dest) };
   S.flight = { id: a.id, trail: d?.trail || [], info: route, loaded: true,
     route: route && !a.ground ? { active: 0, wps: [{ name: route.dest.code, lat: route.dest.lat, lon: route.dest.lon }] } : { active: -1, wps: [] } };
   S.dirty = true; renderLive();
@@ -1699,14 +1827,14 @@ function renderLive() {
       <div class="progress"><i style="width:${(100 * done / Math.max(1, done + left)).toFixed(1)}%"></i></div>
       <div class="sub"><small>${T('距起飞地 {0} 海里', num(done))}</small><small>${remaining(left, min)}</small></div>`;
   }
-  const alarm = { 7500: T('劫机'), 7600: T('通信失效'), 7700: T('紧急情况') }[a.squawk];
+  const alarm = ALARMS[a.squawk];
   if (alarm) top += `<div class="alert">${T('应答机编码 {0}：{1}', esc(a.squawk), alarm)}</div>`;
   setHtml($('#d-live'), top);
-  setHtml($('#d-grid'), cell(T('高度'), a.ground ? T('地面') : `${num(a.alt)} ft`, a.ground ? '' : T('{0} 米', num(a.alt * 0.3048)))
+  setHtml($('#d-grid'), altCell(a, cell)
     + cell(T('垂直速度'), `${a.vs > 0 ? '+' : ''}${num(a.vs)} fpm`, a.ground ? '' : a.vs > 200 ? T('爬升') : a.vs < -200 ? T('下降') : T('平飞'))
     + cell(T('地速'), `${Math.round(a.gs)} kt`, T('{0} 公里/时', num(a.gs * 1.852)))
-    + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, a.selalt ? T('设定高度 {0} ft', num(a.selalt)) : '')
-    + cell(T('机型'), esc(a.type || T('未知')), esc(a.reg || ''))
+    + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, a.selalt ? T('设定高度 {0}', at(a.selalt, a)) : '')
+    + cell(T('指示空速'), a.ias ? `${Math.round(a.ias)} kt` : '—', a.mach ? T('马赫 {0}', a.mach.toFixed(2)) : '')
     + cell(T('应答机'), esc(a.squawk || '—'), T('{0} 秒前收到', Math.max(0, Math.round(Date.now() / 1000 - a.seen)))) + airCell(a));
   drawChart(f.trail);
 }
