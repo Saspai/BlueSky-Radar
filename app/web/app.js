@@ -28,7 +28,7 @@ const S = {
   airports: [], byCode: new Map(), waypoints: [], wpBox: null,
   sel: null, flight: null, airport: null, airway: null, net: null, builtin: null, imports: {}, airlines: {}, routes: null, lastFlight: null, follow: false, hover: null,
   d3: false, areas: [], areaBox: null, area: null, stack: [], sketch: null,
-  picks: new Map(), ruler: null, lines: [], panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
+  picks: new Map(), ruler: null, lines: [], edit: null, panel: null, log: [], scenarios: [], speeds: [], lastSnap: 0, interval: 260, conf: new Map(), dirty: true,
 };
 
 // ----------------------------------------------------------------------- map
@@ -341,7 +341,7 @@ function draw(now) {
     const f = clamp((now - a.t0) / a.dur, 0, S.live ? 1.6 : 1);   // real data may come late: keep flying
     a.la = a.la0 + (a.tla - a.la0) * f; a.lo = a.lo0 + (a.tlo - a.lo0) * f;
     a.dir = a.dir0 + (((a.trk - a.dir0 + 540) % 360) - 180) * Math.min(1, f);
-    a.vis = a.id === S.sel || S.picks.has(a.id) || measured(a) || (matches(a) && !(a.ground && zoom < 9.5));
+    a.vis = a.id === S.sel || S.picks.has(a.id) || measured(a) || S.edit?.id === a.id || (matches(a) && !(a.ground && zoom < 9.5));
     if (!a.vis) continue;
     const p = project(a.la, a.lo, S.d3 ? height(a) : 0);
     if (p.off || p.x < -40 || p.y < -40 || p.x > W + 40 || p.y > H + 40) continue;
@@ -375,6 +375,7 @@ function draw(now) {
   }
   if (prefs.labels) drawLabels(zoom, sel);
   drawReadings();
+  drawEdit();
 }
 
 // ---- wind: barbs on a fixed screen grid, for one flight level
@@ -560,7 +561,7 @@ function drawFlightPath(a) {
   }
   // Remaining route
   const wps = f.route.wps.slice(Math.max(0, f.route.active));
-  if (f.route.active < 0 || !wps.length) return;
+  if (f.route.active < 0 || !wps.length || S.edit?.id === a.id) return;
   let prev = [a.la, a.lo];
   const line = [];
   for (const w of wps) { line.push(...greatCircle(prev[0], prev[1], w.lat, w.lon)); prev = [w.lat, w.lon]; }
@@ -629,6 +630,211 @@ $('#picks').addEventListener('click', e => {
   }
 });
 
+// ---- route editor: the waypoints ahead of one aircraft, changed on the map or in its card
+const mod180 = d => ((d + 540) % 360) - 180;
+const coordName = (la, lo) => {          // 5223N00456E, as in a flight plan
+  const part = (v, w, p, n) => { const m = Math.round(Math.abs(v) * 60); return String(Math.floor(m / 60)).padStart(w, '0') + String(m % 60).padStart(2, '0') + (v < 0 ? n : p); };
+  return part(la, 2, 'N', 'S') + part(mod180(lo), 3, 'E', 'W');
+};
+const editEnd = () => {                  // the destination always stays the last point
+  const a = S.ac.get(S.edit.id), w = S.flight?.id === a?.id && S.flight.route.wps.at(-1), p = a && S.byCode.get(a.dest);
+  return w?.end && S.flight.route.active >= 0 ? { name: w.name, la: w.lat, lo: w.lon, end: true } : p ? { name: p[0], la: p[2], lo: p[3], end: true } : null;
+};
+const editPath = () => { const a = S.ac.get(S.edit.id), end = editEnd(); return [{ la: a.la, lo: a.lo, plane: true }, ...S.edit.pts, ...(end ? [end] : [])]; };
+const pathLength = pts => pts.slice(1).reduce((n, p, i) => n + distNm(pts[i].la, pts[i].lo, p.la, p.lo), 0);
+
+function startEdit() {
+  const a = S.ac.get(S.sel), f = S.flight; if (!a || S.live || f?.id !== a.id) return;
+  if (S.ruler) setRuler(false); if (S.sketch) stopSketch(); setFollow(false);
+  const from = Math.max(0, f.route.active);
+  const pts = f.route.active < 0 ? [] : f.route.wps.map((w, i) => ({ name: w.name, la: w.lat, lo: w.lon, alt: w.alt, spd: w.spd, i, end: w.end })).filter(w => w.i >= from && !w.end);
+  S.edit = { id: a.id, pts, undo: [], before: null, hot: null, drag: null }; S.edit.before = pathLength(editPath());
+  detail.classList.add('editing'); S.dirty = true; loadWaypoints(); renderFlight(); detail.scrollTop = 0;
+}
+function stopEdit() {
+  if (!S.edit) return;
+  S.edit = null; detail.classList.remove('editing'); map.getCanvas().style.cursor = ''; S.dirty = true; renderFlight();
+}
+const remember = () => { const e = S.edit; e.undo.push(e.pts.map(p => ({ ...p }))); if (e.undo.length > 60) e.undo.shift(); };
+function edited() { S.dirty = true; renderEdit(); }
+// Nearest named point on the screen, or the bare position
+function snap(x, y, free) {
+  const ll = map.unproject([x, y]), la = ll.lat, lo = mod180(ll.lng);
+  if (!free) {
+    const reach = 13, o = map.unproject([x + reach, y + reach]), dla = Math.abs(o.lat - ll.lat) * 1.6 + 1e-6, dlo = Math.abs(o.lng - ll.lng) * 1.6 + 1e-6;
+    let best = null, d0 = reach;
+    const look = (name, pla, plo) => {
+      if (Math.abs(pla - la) > dla || Math.abs(mod180(plo - lo)) > dlo) return;
+      name = String(name || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 12); if (!name) return;
+      const q = { la: pla, lo: plo }, s = xy(pla, plo, heightOf({ ...q, point: true })), d = Math.hypot(s.x - x, s.y - y); if (d < d0) { d0 = d; best = { name, ...q }; }
+    };
+    for (const w of S.waypoints) look(w[0], w[2], w[3]);
+    for (const f of S.net?.fixes || []) look(f[0], f[1], f[2]);
+    for (const p of S.airports) look(p[0], p[2], p[3]);
+    if (best) return best;
+  }
+  return { name: coordName(la, lo), la: +la.toFixed(5), lo: +lo.toFixed(5) };
+}
+function cheapest(p) {                   // leg where the point adds the least distance
+  const path = editPath(); let at = path.length - 1, least = path.at(-1).end || path.length > 1 ? Infinity : 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i], b = path[i + 1], more = distNm(a.la, a.lo, p.la, p.lo) + distNm(p.la, p.lo, b.la, b.lo) - distNm(a.la, a.lo, b.la, b.lo);
+    if (more < least) { least = more; at = i; }
+  }
+  // Without a destination the route can also go on behind its last point
+  const last = path.at(-1); if (!last.end && (path.length === 1 || distNm(last.la, last.lo, p.la, p.lo) < least)) at = path.length - 1;
+  return at;
+}
+function addPoint(p, at = cheapest(p)) {
+  const e = S.edit; if (e.pts.length >= 150) return; remember();
+  e.pts.splice(at, 0, { ...p, alt: null, spd: null }); e.hot = at; edited();
+}
+function removePoint(i) { remember(); S.edit.pts.splice(i, 1); S.edit.hot = null; edited(); }
+
+const editScreen = () => editPath().map(p => {
+  if (!p.plane) p.point = true;          // stands on the ground
+  return { p, ...xy(p.la, p.lo, p.plane ? height(S.ac.get(S.edit.id)) : heightOf(p)) };
+});
+// What is under the pointer: {point: i} or {leg: i}
+function editHit(x, y, reach = 11) {
+  const s = editScreen(); let best = null, d0 = reach + 2;
+  s.forEach((q, i) => { if (!i || q.off || q.p.end) return; const d = Math.hypot(q.x - x, q.y - y); if (d < d0) { d0 = d; best = { point: i - 1 }; } });
+  if (best) return best;
+  d0 = reach - 3;
+  for (let i = 0; i < s.length - 1; i++) {
+    const line = greatCircle(s[i].p.la, s[i].p.lo, s[i + 1].p.la, s[i + 1].p.lo).map((c, k, all) => k === 0 ? s[i] : k === all.length - 1 ? s[i + 1] : xy(c[0], c[1], 0));
+    for (let k = 0; k < line.length - 1; k++) {
+      const a = line[k], b = line[k + 1]; if (a.off || b.off) continue;
+      const l = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1, t = clamp(((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / l, 0, 1), d = Math.hypot(a.x + t * (b.x - a.x) - x, a.y + t * (b.y - a.y) - y);
+      if (d < d0 && Math.hypot(x - s[0].x, y - s[0].y) > 14) { d0 = d; best = { leg: i }; }
+    }
+  }
+  return best;
+}
+function editPress(e) {
+  const E = S.edit; if (!E || (e.originalEvent.button ?? 0) || e.originalEvent.touches?.length > 1) return;
+  const h = editHit(e.point.x, e.point.y, e.originalEvent.touches ? 18 : 11); if (!h) return;
+  e.preventDefault();                    // the map stays where it is
+  const start = e.point, touch = !!e.originalEvent.touches, box = map.getCanvas().getBoundingClientRect(); let moved = false;
+  const move = q => {
+    const t = q.touches?.[0] || q, x = t.clientX - box.left, y = t.clientY - box.top;
+    if (S.edit !== E || (!moved && Math.hypot(x - start.x, y - start.y) < 4)) return;
+    if (!moved) {
+      moved = true; remember();
+      if (h.leg !== undefined) { E.pts.splice(h.leg, 0, { name: '', la: 0, lo: 0, alt: null, spd: null }); h.point = h.leg; }
+      E.hot = h.point; E.drag = h.point;
+    }
+    const p = E.pts[h.point]; if (!p) return;
+    Object.assign(p, snap(x, y, q.altKey), { i: undefined, gkey: null }); S.dirty = true; renderEdit();
+  };
+  const up = () => {
+    for (const [k, f] of events) removeEventListener(k, f);
+    if (S.edit !== E) return;
+    E.drag = null; E.skip = performance.now();      // the click that follows adds nothing
+    if (!moved && h.point !== undefined) E.hot = E.hot === h.point ? null : h.point;
+    else if (!moved && h.leg !== undefined) addPoint(snap(start.x, start.y), h.leg);
+    edited();
+  };
+  const events = touch ? [['touchmove', move], ['touchend', up], ['touchcancel', up]] : [['mousemove', move], ['mouseup', up]];
+  for (const [k, f] of events) addEventListener(k, f);
+}
+map.on('mousedown', editPress); map.on('touchstart', editPress);
+map.on('contextmenu', e => { if (!S.edit) return; e.preventDefault(); const h = editHit(e.point.x, e.point.y); if (h?.point !== undefined) removePoint(h.point); });
+
+function drawEdit() {
+  const E = S.edit, a = E && S.ac.get(E.id); if (!a || a.la === undefined) return;
+  const s = editScreen(), old = S.flight?.id === a.id && S.flight.route.active >= 0 ? S.flight.route.wps.slice(S.flight.route.active) : [];
+  const leg = (p, q, P, Q) => greatCircle(p.la, p.lo, q.la, q.lo).map((c, k, all) => k === 0 ? P : k === all.length - 1 ? Q : xy(c[0], c[1], 0));
+  if (old.length) {                      // the route as it is now
+    let p = { la: a.la, lo: a.lo }; const line = [];
+    for (const w of old) { line.push(...greatCircle(p.la, p.lo, w.lat, w.lon).map(c => xy(c[0], c[1], 0))); p = { la: w.lat, lo: w.lon }; }
+    path(line); ctx.strokeStyle = light() ? '#44536688' : '#dfe8f366'; ctx.lineWidth = 1.5; ctx.setLineDash([2, 6]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.lineCap = ctx.lineJoin = 'round';
+  for (let i = 0; i < s.length - 1; i++) {
+    path(leg(s[i].p, s[i + 1].p, s[i], s[i + 1])); ctx.strokeStyle = 'rgba(10,14,20,.6)'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#ff7ad9'; ctx.lineWidth = 3; ctx.stroke();
+  }
+  ctx.font = `600 11px ${FONT}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const names = [];
+  s.forEach((q, i) => {
+    if (!i || q.off) return;
+    const hot = E.hot === i - 1, alt = q.p.alt != null ? ` ${level(q.p.alt, q.p.la, q.p.lo, prefs.transition).text}` : '';
+    ctx.beginPath(); ctx.arc(q.x, q.y, hot ? 8 : 6, 0, 7); ctx.fillStyle = q.p.end ? '#ffc31f' : hot ? '#ff7ad9' : '#fff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = q.p.end ? '#14181f' : hot ? '#fff' : '#a8107c'; ctx.stroke();
+    const name = q.p.name + alt, r = [q.x + 12, q.y - 7, textWidth(name, true), 14];
+    if (!hot && names.some(n => r[0] < n[0] + n[2] && n[0] < r[0] + r[2] && r[1] < n[1] + n[3] && n[1] < r[1] + r[3])) return;
+    names.push(r); text(name, q.x + 12, q.y, light() ? '#14283d' : '#fff', light() ? '#ffffffdd' : '#10151cdd');
+  });
+}
+function renderEdit() {
+  const E = S.edit, a = E && S.ac.get(E.id), box = $('#d-wps'); if (!a || !box) return;
+  const pts = editPath(), total = pathLength(pts), diff = total - E.before, min = a.gs > 60 ? Math.round(total / a.gs * 60) : 0;
+  let html = `<h3>${T('编辑航路')}</h3>
+    <div class="edit-sum"><b>${T('{0} 海里', num(total))}</b> ${Math.abs(diff) >= 1 ? `<small>${diff > 0 ? '+' : '−'}${num(Math.abs(diff))}</small>` : ''}${min ? `<small>${T('约 {0} 分（总计）', min)}</small>` : ''}</div>
+    <div class="actions"><button data-edit="save" class="go">${T('保存并执行')}</button><button data-edit="undo" ${E.undo.length ? '' : 'disabled'}>${T('撤销')}</button><button data-edit="stop">${T('取消')}</button></div>
+    <form class="edit-add"><input placeholder="${T('加入航路点，例如 EHAM')}" autocomplete="off" spellcheck="false" aria-label="${T('加入航路点，例如 EHAM')}"><button>${T('加入')}</button></form>
+    <ol class="wps edit">${pts.slice(1).map((p, i) => {
+      const leg = `<small>${num(distNm(pts[i].la, pts[i].lo, p.la, p.lo))}</small>`;
+      return p.end ? `<li><span>${esc(p.name)}</span>${leg}<small>${T('目的地')}</small></li>`
+        : `<li class="${E.hot === i ? 'act' : ''}"><button data-edit="hot" data-i="${i}">${esc(p.name)}</button>${leg}<input data-wpalt="${i}" value="${p.alt != null ? level(p.alt, p.la, p.lo, prefs.transition).text : ''}" placeholder="${T('高度')}" aria-label="${T('{0} 的高度', esc(p.name))}"><button class="x" data-edit="drop" data-i="${i}" aria-label="${T('移除 {0}', esc(p.name))}">×</button></li>`;
+    }).join('') || `<li><small>${T('还没有航路点')}</small></li>`}</ol>
+    <div class="note">${T('拖动圆点可移动，拖动线可插入，点地图可加点，右键点圆点可删除。会自动吸附到附近的航路点，按住 Alt 可取消吸附。高度可不填。')}</div>`;
+  if (box._html === html) return;
+  const input = box.querySelector('.edit-add input'), typing = document.activeElement === input, value = input?.value, sel = [input?.selectionStart, input?.selectionEnd];
+  if (document.activeElement?.dataset?.wpalt !== undefined && box.contains(document.activeElement)) return;      // not while an altitude is typed
+  setHtml(box, html);
+  const now = box.querySelector('.edit-add input'); if (value) now.value = value; if (typing) { now.focus(); now.setSelectionRange(...sel); }
+}
+// The aircraft keeps flying while its route is edited: forget what it has passed
+function editTick() {
+  const E = S.edit; if (!E) return;
+  const r = S.flight?.id === E.id && S.flight.route;
+  if (r) while (E.drag === null && E.pts[0]?.i !== undefined && E.pts[0].i < r.active) { E.pts.shift(); E.hot = E.hot > 0 ? E.hot - 1 : null; }
+  renderEdit();
+}
+async function addNamed(name) {
+  const E = S.edit, own = S.byCode.get(name);
+  const list = [...(own ? [[name, '', own[2], own[3]]] : []), ...await fetch(`/api/waypoint?name=${encodeURIComponent(name)}`).then(r => r.ok ? r.json() : []).catch(() => [])];
+  for (const f of S.net?.fixes || []) if (f[0] === name) list.push([name, '', f[1], f[2]]);
+  if (S.edit !== E) return;
+  if (!list.length) return toast(T('没有找到“{0}”', name), true);
+  const path = editPath(), far = w => Math.min(...path.map(p => distNm(p.la, p.lo, w[2], w[3])));      // names are used more than once in the world
+  const w = list.sort((p, q) => far(p) - far(q))[0];
+  addPoint({ name, la: w[2], lo: w[3] });
+  const input = $('#d-wps .edit-add input'); if (input) { input.value = ''; input.focus(); }
+  if (!map.getBounds().contains([near(w[3]), w[2]])) map.easeTo({ center: [near(w[3]), w[2]], duration: 600 });
+}
+let editSaving = false;
+async function saveEdit() {
+  const E = S.edit; if (!E || editSaving) return;
+  if (!E.pts.length && !editEnd()) return toast(T('至少要有一个航路点'), true);
+  editSaving = true;
+  try {
+    const res = await fetch('/api/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: E.id, mode: 'edit', points: E.pts.map(p => [p.name, p.la, mod180(p.lo), p.alt ?? null, p.spd ?? null]) }) });
+    const d = await res.json(); if (!res.ok) throw new Error(d.error);
+    if (S.edit === E) stopEdit();
+    toast(T('{0} 按新航路飞行', E.id)); loadFlight();
+  } catch (e) { toast(T('操作失败：{0}', reason(e.message)), true); }
+  editSaving = false;
+}
+$('#detail').addEventListener('click', e => {
+  const b = e.target.closest('[data-edit]'); if (!b) return;
+  const i = +b.dataset.i;
+  switch (b.dataset.edit) {
+    case 'start': startEdit(); break;
+    case 'save': document.activeElement?.blur(); saveEdit(); break;
+    case 'stop': stopEdit(); break;
+    case 'undo': if (S.edit.undo.length) { S.edit.pts = S.edit.undo.pop(); S.edit.hot = null; edited(); } break;
+    case 'drop': removePoint(i); break;
+    case 'hot': { const p = S.edit.pts[i]; S.edit.hot = i; map.easeTo({ center: [near(p.lo), p.la], duration: 500 }); edited(); }
+  }
+});
+$('#detail').addEventListener('change', e => {
+  const i = e.target.dataset.wpalt; if (i === undefined || !S.edit?.pts[i]) return;
+  const p = S.edit.pts[i], v = e.target.value.trim().toUpperCase(), ft = v ? toPressure(v, p.la, p.lo, prefs.transition) : null;
+  if (v && !(ft >= 0 && ft <= 60000)) { e.target.value = ''; return toast(T('请输入数字，例如 280、FL300 或 A090'), true); }
+  remember(); S.edit.pts[i].alt = ft; e.target.blur(); edited();
+});
+
 // ---- ruler: lines between two aircraft, or an aircraft and a point
 const RULER_MAX = 6, clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const pointEnd = (la, lo, name, ft) => ({ la, lo, name, ft, point: true, gs: 0, trk: 0, vs: 0, alt: 0 });
@@ -636,7 +842,7 @@ const endName = e => e.point ? e.name : e.id;
 const measured = a => S.ruler?.from === a || S.lines.some(l => l.a === a || l.b === a);
 const heightOf = e => !S.d3 ? 0 : e.point ? (e.ft ?? groundAt(e)) : height(e);
 function setRuler(on) {
-  if (on && S.sketch) stopSketch();
+  if (on && S.sketch) stopSketch(); if (on) stopEdit();
   S.ruler = on ? { from: null } : null; map.getCanvas().style.cursor = on ? 'crosshair' : '';
   $('#measure').setAttribute('aria-pressed', on); showLines();
 }
@@ -794,7 +1000,7 @@ function drawNav(zoom) {
       }
     }
   }
-  if (prefs.waypoints && zoom >= 7) {
+  if ((prefs.waypoints || S.edit) && zoom >= 7) {
     ctx.font = `10px ${FONT}`;
     const c = light() ? '#55617a' : '#9fb0c4';
     for (const [name, kind, la, lo] of S.waypoints) {
@@ -1237,7 +1443,7 @@ async function loadFlight() {
   if (f && S.sel === id) { S.flight = f; S.dirty = true; renderFlight(); }
 }
 function select(id, pan = false) {
-  const a = id && S.ac.get(id);
+  const a = id && S.ac.get(id); if (S.edit && S.edit.id !== id) stopEdit();
   S.sel = a ? id : null; if (a && !S.live) S.lastFlight = id; S.airport = null; S.airway = null; S.follow = false; S.dirty = true; if (S.area) { S.area = null; showAreas(); }
   detail.hidden = !a;
   if (!a) { S.flight = null; return; }
@@ -1259,6 +1465,7 @@ function select(id, pan = false) {
       <form data-cmd="HDG"><small>${T('航向 °')}</small><input inputmode="numeric" placeholder="090" aria-label="${T('目标航向')}"></form>
       <form data-cmd="DEST" style="grid-column:1/-1"><small>${T('目的地（机场或航路点）')}</small><input placeholder="${T('例如 EHAM')}" aria-label="${T('目的地')}"></form>
     </div>
+    <div class="actions"><button data-edit="start">${T('编辑航路')}</button></div>
     <div class="actions"><button data-act="airways">${T('沿航路飞行（按钮）')}</button><button data-act="direct">${T('直飞目的地')}</button></div>
     <div class="actions"><button data-act="lnav">${T('恢复航路')}</button><button data-act="delete" class="danger">${T('移除航班')}</button></div>
     <div id="d-wps"></div>`;
@@ -1301,6 +1508,7 @@ function renderFlight() {
     + cell(T('指示空速'), f ? `${f.cas} kt` : '…', f ? T('马赫 {0}', f.mach.toFixed(2)) : '')
     + (a.squawk ? cell(T('应答机'), esc(a.squawk), ALARMS[a.squawk] || 'ASSR') : '') + airCell(a) + (f?.wind ? cell(T('风'), `${String(f.wind[0]).padStart(3, '0')}° / ${f.wind[1]} kt`, Math.abs(f.wind[2]) < 3 ? T('侧风') : T(f.wind[2] > 0 ? '顺风 {0} kt' : '逆风 {0} kt', Math.abs(f.wind[2]))) + cell(T('真空速'), `${f.tas} kt`, T('地速 {0} kt', Math.round(a.gs))) : '')
     + cell(T('指令高度'), f ? (t && !t.own ? (a.selalt ? selected(a) : '—') : at(f.selalt, a)) : '…', f ? (t && !t.own ? T('真实数据') : f.lnav ? T('沿航路飞行') : T('按航向飞行')) : ''));
+  if (S.edit) return editTick();
   if (!f) return;
   drawChart(f.trail);
   setHtml($('#d-wps'), f.route.wps.length ? `<h3>${T('航路')}</h3>${f.via ? `<div class="via">${esc(f.via)}</div>` : ''}<ol class="wps">${f.route.wps.map((w, i) => `<li class="${i === f.route.active ? 'act' : ''}"><span>${esc(w.name)}</span><span>${w.alt ? level(w.alt, w.lat, w.lon, prefs.transition).text : ''}</span></li>`).join('')}</ol>` : '');
@@ -1415,6 +1623,7 @@ detail.addEventListener('click', e => {
 detail.addEventListener('submit', async e => {
   e.preventDefault();
   const i = e.target.querySelector('input'), v = i.value.trim().toUpperCase();
+  if (e.target.matches('.edit-add')) { if (/^[A-Z0-9]{2,8}$/.test(v)) addNamed(v); else toast(T('请输入机场或航路点代码'), true); return; }
   if (e.target.dataset.cmd === 'DEST') { if (!/^[A-Z0-9]{2,8}$/.test(v)) return toast(T('请输入机场或航路点代码'), true); }
   else if (!(e.target.dataset.cmd === 'ALT' ? /^(FL|A)?\d+$/ : /^\d+(\.\d+)?$/).test(v)) return toast(T('请输入数字，例如 280、FL300 或 A090'), true);
   const ac = S.ac.get(S.sel), goal = e.target.dataset.cmd === 'ALT' && ac ? toPressure(v, ac.lat, ac.lon, prefs.transition) : v;
@@ -1724,7 +1933,7 @@ function spaceClick(d) {
   if (d.view3) set3d(d.view3 === '1');
   if (d.vex) { prefs.vex = +d.vex; savePrefs(); for (const a of S.ac.values()) a.gkey = null; dressGround(); showAreas(); renderPanel(true); }
   if (d.cam) { const [p, b] = d.cam.split(','); map.easeTo(d.cam === 'north' ? { bearing: 0 } : { pitch: p ? +p : map.getPitch(), bearing: map.getBearing() + +b, duration: 700 }); }
-  if (d.sketch === 'new') { if (S.ruler) setRuler(false); S.sketch = { p: [], n: '', lo: '', hi: '' }; map.getCanvas().style.cursor = 'crosshair'; renderPanel(true); panel.querySelector('.sketch')?.scrollIntoView({ block: 'end' }); }
+  if (d.sketch === 'new') { if (S.ruler) setRuler(false); stopEdit(); S.sketch = { p: [], n: '', lo: '', hi: '' }; map.getCanvas().style.cursor = 'crosshair'; renderPanel(true); panel.querySelector('.sketch')?.scrollIntoView({ block: 'end' }); }
   if (d.sketch === 'undo') { S.sketch.p.splice(-2); S.dirty = true; renderPanel(true); }
   if (d.sketch === 'stop') stopSketch();
   if (d.sketch === 'done') finishSketch();
@@ -1750,6 +1959,7 @@ const hitAirport = pt => airportHits.find(h => Math.hypot(h[0] - pt.x, h[1] - pt
 map.on('click', e => {
   if (S.sketch) return sketchPoint(e.lngLat);
   if (S.ruler) return rulerPoint(e);
+  if (S.edit) { if (!(performance.now() - S.edit.skip < 400)) addPoint(snap(e.point.x, e.point.y, e.originalEvent.altKey)); return; }
   const a = hit(e.point), more = e.originalEvent.shiftKey || e.originalEvent.metaKey;
   if (more) { if (a) addPick(a.id); return; }
   if (a) return select(a.id);
@@ -1764,7 +1974,7 @@ map.on('click', e => {
 // Drag with Shift: all aircraft in the box
 map.boxZoom.disable();
 map.on('mousedown', e => {
-  if (!e.originalEvent.shiftKey || e.originalEvent.button || S.sketch || S.ruler) return;
+  if (!e.originalEvent.shiftKey || e.originalEvent.button || S.sketch || S.ruler || S.edit) return;
   e.preventDefault();                         // the map stays where it is
   const box = $('#box'), p = e.point;
   const area = q => [Math.min(p.x, q.clientX), Math.min(p.y, q.clientY), Math.abs(q.clientX - p.x), Math.abs(q.clientY - p.y)];
@@ -1781,7 +1991,7 @@ map.on('mousedown', e => {
 map.on('mousemove', e => {
   const a = hit(e.point), p = a ? null : hitAirport(e.point), tip = $('#tip');
   S.hover = a; S.dirty = true; if (S.ruler) S.ruler.mouse = e.point;
-  map.getCanvas().style.cursor = S.ruler || S.sketch ? 'crosshair' : a || p ? 'pointer' : '';
+  map.getCanvas().style.cursor = S.edit ? (editHit(e.point.x, e.point.y) ? 'grab' : 'crosshair') : S.ruler || S.sketch ? 'crosshair' : a || p ? 'pointer' : '';
   tip.hidden = !(a && a.id !== S.sel) && !p;
   if (tip.hidden) return;
   tip.innerHTML = a ? `<b>${esc(a.id)}</b> ${esc(typeInfo(a.type, a.cat).name || a.type)}<br><small>${a.ground ? T('地面') : at(a.alt, a)} · ${Math.round(a.gs)} kt${a.squawk ? ` · ${esc(a.squawk)}` : ''}${a.orig || a.dest ? ` · ${esc(a.orig || '?')} → ${esc(a.dest || '?')}` : ''}</small>`
@@ -1793,7 +2003,7 @@ map.on('mouseout', () => { S.hover = null; if (S.ruler) S.ruler.mouse = null; $(
 map.on('dragstart', () => setFollow(false));
 
 async function loadWaypoints() {
-  if (!prefs.waypoints || map.getZoom() < 7) return;
+  if (!(prefs.waypoints || S.edit) || map.getZoom() < 7) return;
   const b = viewBox(), key = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => v.toFixed(3));
   if (S.wpBox === key.join()) return;
   S.wpBox = key.join();
@@ -1807,6 +2017,9 @@ addEventListener('keydown', e => {
   if (e.target.matches('input, select')) return;
   if (e.key === '/') { e.preventDefault(); $('#search').focus(); }
   if (e.key === 'Escape' && S.sketch) return stopSketch();
+  if (e.key === 'Escape' && S.edit) return stopEdit();
+  if ((e.key === 'Delete' || e.key === 'Backspace') && S.edit?.hot != null) return removePoint(S.edit.hot);
+  if (e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && S.edit?.undo.length) { e.preventDefault(); S.edit.pts = S.edit.undo.pop(); S.edit.hot = null; return edited(); }
   if (e.key === 'Escape' && S.ruler) { if (S.ruler.from) { S.ruler.from = null; return showLines(); } return setRuler(false); }
   if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey && !e.altKey) return setRuler(!S.ruler);
   if (e.key === 'Escape') S.panel ? openPanel(S.panel) : S.sel || S.airport || S.airway || S.area ? select(null) : clearPicks();

@@ -84,6 +84,12 @@ const EN = {
   '最多同时显示 {0} 架的航迹': 'Up to {0} tracks can be shown at once', '框内有 {0} 架，最多同时显示 {1} 架的航迹': '{0} aircraft in the box. Up to {1} tracks can be shown at once.',
   '按住 Shift 或 ⌘ 点击飞机，可同时显示多条航迹；按住 Shift 拖动可框选。': 'Hold Shift or ⌘ and click aircraft to show several tracks. Drag with Shift to choose all in a box.',
 
+  // route editor
+  '编辑航路': 'Edit route', '保存并执行': 'Save and fly', '撤销': 'Undo', '加入航路点，例如 EHAM': 'Add a waypoint, e.g. EHAM', '加入': 'Add', '约 {0} 分（总计）': 'about {0} min',
+  '{0} 的高度': 'Altitude at {0}', '还没有航路点': 'No waypoints yet', '至少要有一个航路点': 'The route needs at least one waypoint', '{0} 按新航路飞行': '{0} now flies the new route',
+  '拖动圆点可移动，拖动线可插入，点地图可加点，右键点圆点可删除。会自动吸附到附近的航路点，按住 Alt 可取消吸附。高度可不填。':
+    'Drag a dot to move it, drag the line to insert a point, click the map to add one, right-click a dot to remove it. Points snap to waypoints nearby; hold Alt to place them freely. Altitudes are optional.',
+
   // ruler
   '测距': 'Measure', '测量距离、方位和相遇时间（M）': 'Measure distance, bearing and closest approach (M)',
   '测距：点第一架飞机，也可以点机场或地图': 'Measure: click the first aircraft, an airport or the map', '从 {0} 到：点第二架飞机': 'From {0} to: click the second aircraft',
@@ -237,7 +243,7 @@ export function setLang(l) { localStorage.setItem('radar-lang', l); location.rel
 const words = lang === 'en' ? EN : ZH;
 export function T(text, ...args) {
   // A note in brackets at the end tells apart words that differ in English only
-  let s = words[text] ?? (lang === 'zh' ? String(text).replace(/（(?:单个|单条|按钮|条|指令|单位)）$/, '') : text);
+  let s = words[text] ?? (lang === 'zh' ? String(text).replace(/（(?:单个|单条|按钮|条|指令|单位|总计)）$/, '') : text);
   return String(s).replace(/\{(\d)(?:\|([^|}]*)\|([^}]*))?\}/g, (m, i, one, many) => one === undefined ? args[i] ?? m : String(args[i]) === '1' ? one : many);
 }
 // Errors from the server can start with their Python class

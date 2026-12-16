@@ -167,20 +167,22 @@ class Planner:
 
     # -------------------------------------------------------------- flight plans
     def write(self, idx, points):
-        """Replace everything between origin and destination by the given points."""
+        """Replace everything between origin and destination by the given points:
+        (name, lat, lon), and optionally altitude [m] and speed as BlueSky stores them."""
         rte = bs.traf.ap.route[idx]
         keep = [(rte.wpname[i], rte.wplat[i], rte.wplon[i], rte.wptype[i], rte.wpalt[i], rte.wpspd[i])
                 for i in range(len(rte.wpname)) if rte.wptype[i] in (rte.orig, rte.dest)]
         rte.__init__(bs.traf.id[idx])
         orig = [w for w in keep if w[3] == rte.orig]
         dest = [w for w in keep if w[3] == rte.dest]
-        middle = [(n or 'WP', la, lo, rte.wpnav, -999., -999.) for n, la, lo in points]
+        middle = [(n or 'WP', la, lo, rte.wpnav, *(more or (-999., -999.))) for n, la, lo, *more in points]
         for name, la, lo, kind, alt, spd in orig + middle + dest:
             if kind == rte.wpnav:
                 name = rte.get_available_name(rte.wpname, name, 3)
             rte.insert_wpt_data(len(rte.wpname), name, la, lo, kind, alt, spd)
         rte.nwp = len(rte.wpname)
         if rte.nwp == len(orig):
+            bs.traf.swlnav[idx] = bs.traf.swvnav[idx] = False       # nothing to follow: keep the heading
             return
         rte.calcfp()
         rte.iactwp = len(orig)
@@ -193,7 +195,9 @@ class Planner:
     def engage(self, idx):
         """Follow the flight plan. BlueSky's VNAV stops a climb at every waypoint
         when the destination is below, so it is only switched on after the climb."""
-        climbing = bs.traf.selalt[idx] > bs.traf.alt[idx] + 100 * FT
+        rte = bs.traf.ap.route[idx]
+        limits = any(alt >= 0 and kind == rte.wpnav for alt, kind in zip(rte.wpalt[max(0, rte.iactwp):], rte.wptype[max(0, rte.iactwp):]))
+        climbing = not limits and bs.traf.selalt[idx] > bs.traf.alt[idx] + 100 * FT
         bs.traf.swlnav[idx] = True
         bs.traf.swvnav[idx] = not climbing
         if climbing:
@@ -268,6 +272,16 @@ class Planner:
         self.via.pop(acid, None)
         self.tried[acid] = bs.traf.ap.dest[idx]
         self.write(idx, [])
+
+    def edit(self, idx, points):
+        """Fly the waypoints that the user has put together: (name, lat, lon, altitude [ft] or None, speed or None)."""
+        acid = bs.traf.id[idx]
+        self.via.pop(acid, None)                        # no longer ours to change
+        self.tried[acid] = bs.traf.ap.dest[idx]
+        for flights in self.todo.values():
+            flights.discard(acid)
+        self.write(idx, [(n, la, lo, -999. if alt is None else alt * FT, -999. if spd is None else spd)
+                         for n, la, lo, alt, spd in points])
 
     def set_auto(self, on):
         self.auto = on

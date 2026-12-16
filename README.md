@@ -20,6 +20,7 @@ An air traffic radar and simulator in your browser, built on [BlueSky](https://g
 - **3D airspace**: real terrain, airspaces as volumes between their floor and ceiling, and aircraft, trails and wind at their own height. Click an airspace for a side view and the aircraft inside, or draw your own.
 - **Aircraft that look like their type**: icons are built from each type's real size, wings and engine layout. In 3D they are solid models that bank in turns and pitch with climbs and descents.
 - **Several tracks at once**: click aircraft with Shift or ⌘, or drag a box with Shift, to show the tracks of up to 12 aircraft.
+- **Route editing**: select an aircraft in the simulation or live simulation and click **Edit route**. Drag a dot to move a waypoint, drag the line to insert one, click the map or type a name to add one, right-click to remove one, and give any of them an altitude. After saving, the aircraft flies the new route.
 - **Measuring**: click **Measure** (or press M) and then two aircraft. The line shows distance, true bearing, altitude difference, the angle between the tracks, and when and how close they will pass at their present speed and track. Airports and points on the map work too.
 - **Your own labels**: choose what they show and on which line in **Layers → Edit labels**, such as origin and destination, ASSR code, altitude and speed.
 - **Movable flight card**: drag it by its title; double-click the title to put it back.

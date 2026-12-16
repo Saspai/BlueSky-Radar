@@ -214,3 +214,15 @@ body.twin #play, body.twin #speeds, body.twin #scenario { display: none; }
 @media (max-width: 1250px) { .tops { max-width: calc(100vw - 180px); } body:has(#detail:not([hidden], .moved)) .tops { justify-items: start; left: 290px; transform: none; max-width: calc(100vw - 374px); } }
 @media (max-width: 760px) { .tops, body:has(#detail:not([hidden], .moved)) .tops { justify-items: start; left: 8px; transform: none; max-width: calc(100vw - 84px); } }
 @media (max-width: 760px) { #ruler > span:first-child { white-space: normal; min-width: 120px; } }
+
+/* route editor */
+.detail.editing #d-grid, .detail.editing .chart, .detail.editing .keys, .detail.editing .cmds, .detail.editing > h3, .detail.editing > .actions { display: none; }
+.edit-sum { padding: 0 10px 8px; } .edit-sum b { font-size: 15px; } .edit-sum small { margin-left: 8px; }
+.go { background: var(--accent); color: #17130a; font-weight: 600; } .go:hover { background: #ffd25c; }
+button:disabled { opacity: .45; cursor: default; }
+.edit-add { display: flex; gap: 5px; padding: 0 10px 6px; } .edit-add input { flex: 1; padding: 4px 6px; } .edit-add button { padding: 4px 8px; }
+.wps.edit { padding-inline: 10px; }
+.wps.edit li { display: grid; grid-template-columns: 1fr 34px 62px 24px; gap: 6px; align-items: center; padding: 3px 0; }
+.wps.edit li > small:nth-child(2) { text-align: right; } .wps.edit li > small:nth-child(3) { grid-column: span 2; }
+.wps.edit button { background: none; padding: 3px 0; text-align: left; overflow: hidden; text-overflow: ellipsis; } .wps.edit .x { text-align: center; }
+.wps.edit input { width: 100%; padding: 2px 5px; }

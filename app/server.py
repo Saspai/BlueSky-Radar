@@ -62,6 +62,21 @@ def rounded(values, digits):
     return np.round(np.nan_to_num(np.asarray(values, dtype=float)), digits).tolist()
 
 
+def checked_points(points):
+    """Waypoints from the browser: [name, lat, lon, altitude in ft or None, speed or None]."""
+    out = []
+    for name, lat, lon, alt, spd in points:
+        name, lat, lon = str(name).upper(), float(lat), float(lon)
+        alt, spd = (None if v is None else float(v) for v in (alt, spd))
+        if not re.fullmatch(r'[A-Z0-9_-]{1,16}', name) or not (abs(lat) <= 89 and abs(lon) <= 180) \
+                or not (alt is None or 0 <= alt <= 60000) or not (spd is None or 0 < spd < 400):
+            raise ValueError('bad request')
+        out.append((name, lat, lon, alt, spd))
+    if len(out) > 200:
+        raise ValueError('bad request')
+    return out
+
+
 class Hub:
     """Distributes server-sent events to all connected browsers."""
     def __init__(self):
@@ -323,8 +338,9 @@ class Radar:
             wind=self.wind.at_aircraft(idx),
             trail=self.trails.get(acid, []),
             route=dict(active=rte.iactwp, wps=[
-                dict(name=n, lat=float(la), lon=float(lo), alt=num(al, ft))
-                for n, la, lo, al in zip(rte.wpname, rte.wplat, rte.wplon, rte.wpalt)]))
+                dict(name=n, lat=float(la), lon=float(lo), alt=num(al, ft), spd=float(sp) if sp > 0 else None,
+                     end=kind in (rte.orig, rte.dest))
+                for n, la, lo, al, sp, kind in zip(rte.wpname, rte.wplat, rte.wplon, rte.wpalt, rte.wpspd, rte.wptype)]))
 
     # ----------------------------------------------------------- navigation data
     @staticmethod
@@ -474,8 +490,10 @@ class Radar:
         idx = bs.traf.id2idx(acid)
         if not isinstance(idx, int) or idx < 0:
             raise ValueError('no such flight')
+        if mode == 'edit':
+            checked_points(points)          # before a live aircraft is taken over
         taken = self.twin.take(acid)
-        if taken and mode != 'follow' and not bs.traf.ap.dest[idx]:
+        if taken and mode not in ('follow', 'edit') and not bs.traf.ap.dest[idx]:
             self.twin.give_back(acid)       # there is nowhere to go
             return dict(ok=False)
         if mode == 'airways':
@@ -487,6 +505,8 @@ class Radar:
             self.planner.engage(idx)
         elif mode == 'direct':
             self.planner.direct(idx)
+        elif mode == 'edit':
+            self.planner.edit(idx, checked_points(points))
         elif mode == 'follow' and points:
             self.planner.follow(idx, str(airway), points)
         else:
