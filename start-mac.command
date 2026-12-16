@@ -16,7 +16,7 @@ done
 if [ -n "$no_venv" ]; then
   # Debian and Ubuntu ship Python without these modules
   v=$("$no_venv" -c 'import sys; print("%d.%d" % sys.version_info[:2])')
-  echo "找到了 Python $v，但缺少 venv 组件。 Python $v was found, but its venv component is missing."
+  echo "找到了 Python ${v}，但缺少 venv 组件。 Python $v was found, but its venv component is missing."
   echo "在 Ubuntu 或 Debian 上请运行下面的命令，然后重新启动。 On Ubuntu or Debian, run this, then start again:"
   echo "sudo apt install python$v-venv"
   exit 1
