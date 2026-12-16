@@ -226,3 +226,4 @@ button:disabled { opacity: .45; cursor: default; }
 .wps.edit li > small:nth-child(2) { text-align: right; } .wps.edit li > small:nth-child(3) { grid-column: span 2; }
 .wps.edit button { background: none; padding: 3px 0; text-align: left; overflow: hidden; text-overflow: ellipsis; } .wps.edit .x { text-align: center; }
 .wps.edit input { width: 100%; padding: 2px 5px; }
+.brand small { margin-left: 3px; font-size: 11px; }

@@ -1277,7 +1277,7 @@ const VIEWS = {
     <div class="field"><small>${T('导入航路文件')}</small><button data-act="pick-file">${T('选择文件…')}</button>
       <small>${T('支持 GeoJSON、CSV（列：airway, seq, fix, lat, lon）和 X-Plane awy.dat（640 格式），也可以直接拖到地图上。')}</small></div>
     ${Object.entries(S.imports).map(([n, legs]) => `<div class="imported"><span>${esc(T(n))}<small>${T('{0} 个航段', num(legs.length))}</small></span><button data-unimport="${esc(n)}">${T('移除')}</button></div>`).join('')}
-  </div>`,
+  <div class="note">BlueSky Radar ${$('#version').textContent}</div></div>`,
   filters: () => {
     const types = [...new Set([...S.ac.values()].map(a => a.type).filter(Boolean))].sort();
     const phases = { '': T('全部阶段'), climb: T('爬升中'), level: T('平飞'), descend: T('下降中'), ...(S.live ? {} : { conflict: T('有冲突') }), ...(S.twin && !S.live ? { own: T('自定义飞行') } : {}) };
