@@ -733,6 +733,18 @@ class Server(ThreadingHTTPServer):
         pass  # dropped browser connections are normal
 
 
+def fix_circle_areas():
+    """Let circular areas work with the compiled geo functions.
+
+    Circle.checkInside() passes the positions of all aircraft at once, but the
+    compiled kwikdist() only takes single numbers and raises an error, which
+    would end the simulation. The Python version accepts arrays.
+    """
+    from bluesky.tools import shapes        # after bs.init()
+    from bluesky.tools.geo import _geo
+    shapes.kwikdist = _geo.kwikdist
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--workdir', required=True, help='BlueSky folder (with scenario/ in it)')
@@ -750,6 +762,7 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, signal.default_int_handler)
     bs.init(mode='sim', detached=True, workdir=str(Path(args.workdir).resolve()))
+    fix_circle_areas()
     radar = Radar(None if args.scenario.lower() == 'none' else args.scenario, Handler.live)
     Handler.radar = radar
     Handler.hosts = (f'127.0.0.1:{args.port}', f'localhost:{args.port}')
