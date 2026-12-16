@@ -43,6 +43,8 @@ export function level(alt, lat, lon, fixed) {
   const qnh = pressureAt(lat, lon), ft = qnh ? alt - surface(qnh) : alt, h = Math.round(ft / 100);
   return h * 100 <= transition(lat, lon, fixed) ? { text: `A${pad(Math.max(0, h))}`, ft: Math.round(ft), qnh } : { text: `FL${pad(Math.round(alt / 100))}`, ft: Math.round(alt), qnh: null };
 }
+// An altitude as set on the autopilot panel, which is not a pressure altitude when it is low
+export const panelLevel = (ft, lat, lon, fixed) => { const h = Math.round(ft / 100); return (h * 100 <= transition(lat, lon, fixed) ? 'A' : 'FL') + pad(h); };
 // Input such as FL350, A090, 9000 to a pressure altitude, ft
 export function toPressure(text, lat, lon, fixed) {
   const m = /^(FL|A)?(\d+(?:\.\d+)?)$/.exec(text); if (!m) return NaN;
@@ -57,7 +59,11 @@ const deg = v => pad(Math.round(v) % 360 || 360);
 export const FIELDS = {
   type: [T('机型'), 'B77W', a => a.type || ''],
   alt: [T('高度和升降'), 'FL350↑', (a, alt) => a.ground ? 'GND' : alt(a.alt) + arrow(a)],
-  sel: [T('指令高度'), '→FL370', (a, alt) => a.selalt > 0 && !a.ground && Math.abs(a.selalt - a.alt) > 150 ? `→${alt(a.selalt)}` : ''],
+  sel: [T('指令高度'), '→FL370', (a, alt, sel) => {
+    if (!(a.selalt > 0) || a.ground) return '';
+    const now = alt(a.alt), goal = sel(a), n = s => +s.replace(/\D/g, '');
+    return now[0] === goal[0] && Math.abs(n(now) - n(goal)) < 2 ? '' : `→${goal}`;      // it is there
+  }],
   gs: [T('地速（节）'), '450', a => String(Math.round(a.gs))],
   ias: [T('表速'), 'I280', a => a.ias > 0 && !a.ground ? `I${Math.round(a.ias)}` : ''],
   mach: [T('马赫数'), 'M.84', a => a.mach > 0.4 && !a.ground ? `M${a.mach.toFixed(2).replace(/^0/, '')}` : ''],
@@ -73,9 +79,9 @@ export const PRESETS = {
   full: [T('完整'), { type: 1, alt: 2, sel: 2, gs: 2, route: 3, squawk: 3, ias: 4, mach: 4, trk: 4 }],
 };
 // Lines of text; the first starts with the callsign
-export function tagLines(a, where, alt) {
+export function tagLines(a, where, alt, sel) {
   const lines = [[a.id], [], [], []];
-  for (const k in FIELDS) if (where[k]) { const s = FIELDS[k][2](a, alt); if (s) lines[where[k] - 1].push(s); }
+  for (const k in FIELDS) if (where[k]) { const s = FIELDS[k][2](a, alt, sel); if (s) lines[where[k] - 1].push(s); }
   return lines.filter(l => l.length).map(l => l.join(' '));
 }
 export const sample = where => {

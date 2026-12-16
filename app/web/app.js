@@ -3,7 +3,7 @@ import { typeInfo, airline, altColor, altColor as altitudeColor, altRgb, ALT_GRA
 import { T, reason, lang, setLang } from './i18n.js';
 import { Planes, outline } from './planes.js';
 import { Space, inside, CEILING } from './space3d.js';
-import { FIELDS, PRESETS, TRANSITIONS, ALARMS, level, toPressure, transition, setPressure, tagLines, sample } from './tags.js';
+import { FIELDS, PRESETS, TRANSITIONS, ALARMS, level, panelLevel, toPressure, transition, setPressure, tagLines, sample } from './tags.js';
 import { readAirwayFile, buildNetwork, traceAirway } from './airways.js';
 
 const $ = s => document.querySelector(s);
@@ -17,6 +17,8 @@ const prefs = Object.assign({
 }, JSON.parse(localStorage.getItem('radar') || '{}'));
 const savePrefs = () => localStorage.setItem('radar', JSON.stringify(prefs));
 const at = (alt, a) => level(alt, a.lat, a.lon, prefs.transition).text;      // FL350 or A090
+// Selected altitude: what the crew of a real aircraft set is on the local pressure already
+const selected = a => S.live || (S.twin && !a.own) ? panelLevel(a.selalt, a.lat, a.lon, prefs.transition) : at(a.selalt, a);
 const NO_FILTER = { altMin: 0, altMax: 600, gsMin: 0, gsMax: 700, text: '', type: '', airport: '', phase: '' };
 let filter = { ...NO_FILTER };
 
@@ -153,7 +155,7 @@ function selectAirway(name, startFix, near) {
 function fitAirway() {
   const f = S.airway.order.map(i => S.net.fixes[i]), la = f.map(p => p[1]), l0 = f[0][2];
   const lo = f.map(p => p[2] + 360 * Math.round((l0 - p[2]) / 360));
-  map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: innerWidth > 760 ? { left: 400, right: 110, top: 100, bottom: 130 } : 60, maxZoom: 10, duration: 800 });
+  map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: innerWidth > 760 ? { left: cardSpace(), right: 110, top: 100, bottom: 130 } : 60, maxZoom: 10, duration: 800 });
 }
 function drawAirway() {
   if (!S.airway || !S.net) return;
@@ -514,7 +516,7 @@ function drawLabels(zoom, sel) {
   const keep = new Set();
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
   for (const a of list) {
-    const pick = S.picks.get(a.id), lines = full || a === sel || a === S.hover || pick ? tagLines(a, prefs.tag, v => at(v, a)) : [a.id];
+    const pick = S.picks.get(a.id), lines = full || a === sel || a === S.hover || pick ? tagLines(a, prefs.tag, v => at(v, a), selected) : [a.id];
     const w = Math.max(...lines.map((l, i) => textWidth(l, !i))) + 10, h = lines.length * 14 + 3;
     // Try four sides and keep the previous one when it is still free
     const r = a.r + 4, sides = [[r, -h / 2], [-r - w, -h / 2], [-w / 2, r], [-w / 2, -r - h]];
@@ -620,7 +622,7 @@ $('#picks').addEventListener('click', e => {
     const pts = [...S.picks.values()].flatMap(p => { const a = S.ac.get(p.id); return [...p.trail, [a.lat, a.lon]]; });
     const lon0 = pts[0][1], la = pts.map(p => p[0]), lo = pts.map(p => lon0 + ((p[1] - lon0 + 540) % 360) - 180);
     setFollow(false);
-    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: innerWidth > 760 ? { left: detail.hidden ? 80 : 400, right: 110, top: 130, bottom: 130 } : { left: 40, right: 70, top: 110, bottom: detail.hidden ? 110 : innerHeight * 0.55 }, maxZoom: 11, duration: 800 });
+    map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]], { padding: innerWidth > 760 ? { left: detail.hidden ? 80 : cardSpace(), right: 110, top: 130, bottom: 130 } : { left: 40, right: 70, top: 110, bottom: detail.hidden ? 110 : innerHeight * 0.55 }, maxZoom: 11, duration: 800 });
   }
 });
 
@@ -1085,6 +1087,27 @@ panel.addEventListener('keydown', e => {
 
 // -------------------------------------------------------------- detail panel
 const detail = $('#detail');
+// The card can be dragged by its title; a double click brings it back. On a phone it stays at the bottom
+const cardSpace = () => prefs.card ? 80 : 310;
+function placeCard() {
+  const c = innerWidth > 760 && prefs.card; detail.classList.toggle('moved', !!c);
+  if (!c) return detail.style.cssText = '';
+  const x = clamp(c.x, 0, Math.max(0, innerWidth - 264)), y = clamp(c.y, 56, Math.max(56, innerHeight - 90));
+  detail.style.cssText = `left:${x}px;top:${y}px;max-height:${innerHeight - y - 10}px`;
+}
+placeCard(); addEventListener('resize', placeCard);
+detail.addEventListener('pointerdown', e => {
+  if (innerWidth <= 760 || e.button || !e.target.closest('.head') || e.target.closest('button')) return;
+  const r = detail.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top, x0 = e.clientX, y0 = e.clientY;
+  let moved = false;
+  const move = q => {
+    if (!moved && Math.hypot(q.clientX - x0, q.clientY - y0) < 4) return;
+    moved = true; detail.classList.add('dragging'); prefs.card = { x: q.clientX - dx, y: q.clientY - dy }; placeCard();
+  };
+  const up = () => { for (const [k, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) removeEventListener(k, f); detail.classList.remove('dragging'); if (moved) savePrefs(); };
+  for (const [k, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) addEventListener(k, f);
+});
+detail.addEventListener('dblclick', e => { if (e.target.closest('.head') && !e.target.closest('button')) { prefs.card = null; savePrefs(); placeCard(); } });
 function setFollow(on) {
   S.follow = on && !!S.sel;
   detail.querySelector('[data-act=follow]')?.setAttribute('aria-pressed', S.follow);
@@ -1112,7 +1135,7 @@ function select(id, pan = false) {
     <div class="keys"><span><i style="background:#4fc3f7"></i>${T('高度')}</span><span><i style="background:#ffc31f"></i>${T('地速')}</span></div>
     <h3>${T('管制指令')}</h3>
     <div class="cmds">
-      <form data-cmd="ALT"><small>${T('高度（指令）')}</small><input placeholder="${T('FL300 或 A090')}" aria-label="${T('目标高度')}"></form>
+      <form data-cmd="ALT"><small>${T('高度（指令）')}</small><input placeholder="FL300" title="${T('FL300 或 A090')}" aria-label="${T('目标高度')}"></form>
       <form data-cmd="SPD"><small>${T('速度 kt')}</small><input inputmode="decimal" placeholder="280" aria-label="${T('目标速度')}"></form>
       <form data-cmd="HDG"><small>${T('航向 °')}</small><input inputmode="numeric" placeholder="090" aria-label="${T('目标航向')}"></form>
       <form data-cmd="DEST" style="grid-column:1/-1"><small>${T('目的地（机场或航路点）')}</small><input placeholder="${T('例如 EHAM')}" aria-label="${T('目的地')}"></form>
@@ -1158,7 +1181,7 @@ function renderFlight() {
     + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, f ? T('航向 {0}°', String(f.hdg % 360).padStart(3, '0')) : '')
     + cell(T('指示空速'), f ? `${f.cas} kt` : '…', f ? T('马赫 {0}', f.mach.toFixed(2)) : '')
     + (a.squawk ? cell(T('应答机'), esc(a.squawk), ALARMS[a.squawk] || 'ASSR') : '') + airCell(a) + (f?.wind ? cell(T('风'), `${String(f.wind[0]).padStart(3, '0')}° / ${f.wind[1]} kt`, Math.abs(f.wind[2]) < 3 ? T('侧风') : T(f.wind[2] > 0 ? '顺风 {0} kt' : '逆风 {0} kt', Math.abs(f.wind[2]))) + cell(T('真空速'), `${f.tas} kt`, T('地速 {0} kt', Math.round(a.gs))) : '')
-    + cell(T('指令高度'), f ? at(t && !t.own ? a.selalt ?? f.selalt : f.selalt, a) : '…', f ? (t && !t.own ? T('真实数据') : f.lnav ? T('沿航路飞行') : T('按航向飞行')) : ''));
+    + cell(T('指令高度'), f ? (t && !t.own ? (a.selalt ? selected(a) : '—') : at(f.selalt, a)) : '…', f ? (t && !t.own ? T('真实数据') : f.lnav ? T('沿航路飞行') : T('按航向飞行')) : ''));
   if (!f) return;
   drawChart(f.trail);
   setHtml($('#d-wps'), f.route.wps.length ? `<h3>${T('航路')}</h3>${f.via ? `<div class="via">${esc(f.via)}</div>` : ''}<ol class="wps">${f.route.wps.map((w, i) => `<li class="${i === f.route.active ? 'act' : ''}"><span>${esc(w.name)}</span><span>${w.alt ? level(w.alt, w.lat, w.lon, prefs.transition).text : ''}</span></li>`).join('')}</ol>` : '');
@@ -1266,7 +1289,7 @@ detail.addEventListener('click', e => {
       const o = S.byCode.get(a.orig); if (o) pts.push([o[2], o[3]]);
       const la = pts.map(p => p[0]), lo = pts.map(p => p[1]);
       map.fitBounds([[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]],
-        { padding: innerWidth > 760 ? { left: 400, right: 110, top: 100, bottom: 130 } : { left: 40, right: 70, top: 80, bottom: innerHeight * 0.55 }, maxZoom: 11, duration: 800 });
+        { padding: innerWidth > 760 ? { left: cardSpace(), right: 110, top: 100, bottom: 130 } : { left: 40, right: 70, top: 80, bottom: innerHeight * 0.55 }, maxZoom: 11, duration: 800 });
     }
   }
 });
@@ -1831,9 +1854,9 @@ function renderLive() {
   if (alarm) top += `<div class="alert">${T('应答机编码 {0}：{1}', esc(a.squawk), alarm)}</div>`;
   setHtml($('#d-live'), top);
   setHtml($('#d-grid'), altCell(a, cell)
-    + cell(T('垂直速度'), `${a.vs > 0 ? '+' : ''}${num(a.vs)} fpm`, a.ground ? '' : a.vs > 200 ? T('爬升') : a.vs < -200 ? T('下降') : T('平飞'))
+    + cell(T('垂直速度'), a.ground ? '—' : `${a.vs > 0 ? '+' : ''}${num(a.vs)} fpm`, a.ground ? '' : a.vs > 200 ? T('爬升') : a.vs < -200 ? T('下降') : T('平飞'))
     + cell(T('地速'), `${Math.round(a.gs)} kt`, T('{0} 公里/时', num(a.gs * 1.852)))
-    + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, a.selalt ? T('设定高度 {0}', at(a.selalt, a)) : '')
+    + cell(T('航迹'), `${String(Math.round(a.trk) % 360).padStart(3, '0')}°`, a.selalt ? T('设定高度 {0}', selected(a)) : '')
     + cell(T('指示空速'), a.ias ? `${Math.round(a.ias)} kt` : '—', a.mach ? T('马赫 {0}', a.mach.toFixed(2)) : '')
     + cell(T('应答机'), esc(a.squawk || '—'), T('{0} 秒前收到', Math.max(0, Math.round(Date.now() / 1000 - a.seen)))) + airCell(a));
   drawChart(f.trail);

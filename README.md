@@ -21,6 +21,7 @@ An air traffic radar and simulator in your browser, built on [BlueSky](https://g
 - **Aircraft that look like their type**: icons are built from each type's real size, wings and engine layout. In 3D they are solid models that bank in turns and pitch with climbs and descents.
 - **Several tracks at once**: click aircraft with Shift or ⌘, or drag a box with Shift, to show the tracks of up to 12 aircraft.
 - **Your own labels**: choose what they show and on which line in **Layers → Edit labels**, such as origin and destination, ASSR code, altitude and speed.
+- **Movable flight card**: drag it by its title; double-click the title to put it back.
 - **Standard altitudes**: FL350 above the transition altitude, and A090 below it, corrected with the local QNH.
 - **English and Chinese**: follows your browser's language; switch with the **中文** / **EN** button at the right of the map.
 

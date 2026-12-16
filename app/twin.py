@@ -87,7 +87,7 @@ def widen(i, **envelope):
 
 class Flight:
     __slots__ = ('hex', 'acid', 'own', 'gone', 'lat', 'lon', 'alt', 'trk', 'gs', 'vs', 'turn', 'selalt',
-                 'time', 'dlat', 'dlon', 'dalt', 'dtime', 'call', 'reg', 'desc', 'squawk', 'route', 'shown', 'wind', 'ends')
+                 'time', 'dlat', 'dlon', 'dalt', 'dtime', 'call', 'reg', 'desc', 'squawk', 'route', 'shown', 'wind', 'ends', 'panel')
 
     def __init__(self, code, acid):
         self.hex, self.acid = code, acid
@@ -250,7 +250,10 @@ class Twin:
             f.lat, f.lon, f.alt, f.trk, f.gs, f.vs = (float(r[k]) for k in ('lat', 'lon', 'alt', 'trk', 'gs', 'vs'))
             f.turn = float(np.clip(r.get('turn') or 0.0, -4, 4)) if f.gs > 60 else 0.0
             sel = r.get('selalt')
-            f.selalt = float(sel) if isinstance(sel, (int, float)) and sel > 500 else None
+            f.panel = f.selalt = float(sel) if isinstance(sel, (int, float)) and sel > 500 else None
+            if f.panel and r.get('qnh') and abs(r['qnh'] - 1013.25) > 0.8:
+                # Set with the local pressure; positions are pressure altitudes
+                f.selalt += 145366.45 * (1 - (r['qnh'] / 1013.25) ** 0.190284)
             f.time = seen
             if r.get('wind'):
                 f.wind = seen, f.alt, f.lat, f.lon, *r['wind']
@@ -438,10 +441,12 @@ class Twin:
                     error=self.problem, own=own, qnh=self.qnh, gone=sum(f.gone for f in self.flights.values()))
 
     def tags(self):
-        """Transponder code and selected altitude of all aircraft, in BlueSky's order."""
+        """Transponder code and selected altitude of all aircraft, in BlueSky's order.
+
+        For real aircraft this is the altitude as the crew has set it."""
         rows = [self.ids.get(acid) for acid in bs.traf.id]
         return ([f.squawk if f else '' for f in rows],
-                [None if f and not f.own and f.selalt is None else round(float(f.selalt if f and not f.own else alt / FT))
+                [None if f and not f.own and f.panel is None else round(float(f.panel if f and not f.own else alt / FT))
                  for f, alt in zip(rows, bs.traf.selalt)])
 
     def about(self, acid):

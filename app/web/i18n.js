@@ -80,7 +80,7 @@ const EN = {
   '请输入机场或航路点代码': 'Enter an airport or waypoint code', '请输入数字，例如 280、FL300 或 A090': 'Enter a number, such as 280, FL300 or A090', '已发送：{0}': 'Sent: {0}',
 
   // several tracks
-  '航迹（条）': 'Tracks', '移除 {0}': 'Remove {0}', '全部显示': 'Show all', '清除': 'Clear', '多选': 'Add track', '保留这条航迹，再选其他飞机': 'Keep this track and choose more aircraft',
+  '航迹（条）': 'Tracks', '移除 {0}': 'Remove {0}', '全部显示': 'Show all', '清除': 'Clear', '多选': 'Pin', '保留这条航迹，再选其他飞机': 'Keep this track and choose more aircraft',
   '最多同时显示 {0} 架的航迹': 'Up to {0} tracks can be shown at once', '框内有 {0} 架，最多同时显示 {1} 架的航迹': '{0} aircraft in the box. Up to {1} tracks can be shown at once.',
   '按住 Shift 或 ⌘ 点击飞机，可同时显示多条航迹；按住 Shift 拖动可框选。': 'Hold Shift or ⌘ and click aircraft to show several tracks. Drag with Shift to choose all in a box.',
 
