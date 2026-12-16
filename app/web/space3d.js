@@ -164,6 +164,14 @@ export class Space {
     return [a / big, b / big, c / big, f / big];
   }
 
+  // Screen vectors of east, north and up at that point, as if seen from far away. Up is not exaggerated
+  frame(lat, lon, ft, W, H) {
+    const d = 1e-5, dx = d * 360, c = Math.cos(lat * Math.PI / 180), p = this.project(lat, lon, ft, W, H);
+    const e = this.project(lat, lon + dx, ft, W, H), n = this.project(lat + dx * c, lon, ft, W, H), u = this.project(lat, lon, ft + d / (mz(1, lat) * this.k), W, H);
+    const f = [e.x - p.x, e.y - p.y, n.x - p.x, n.y - p.y, u.x - p.x, u.y - p.y], big = Math.hypot(f[0], f[2], f[4]) || 1;
+    return f.map(v => v / big);
+  }
+
   // Areas under a screen position, nearest first
   pick(px, py, W, H) {
     const inv = this.matrix && invert(this.matrix); if (!inv) return [];

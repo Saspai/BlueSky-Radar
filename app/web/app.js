@@ -1,6 +1,7 @@
 import * as maplibregl from './vendor/maplibre-gl.mjs';
-import { SHAPES, typeInfo, airline, altColor, ALT_GRADIENT, esc, titleCase } from './data.js';
+import { typeInfo, airline, altColor, altRgb, ALT_GRADIENT, esc, titleCase } from './data.js';
 import { T, reason, lang, setLang } from './i18n.js';
+import { Planes, outline } from './planes.js';
 import { Space, inside, CEILING } from './space3d.js';
 import { readAirwayFile, buildNetwork, traceAirway } from './airways.js';
 
@@ -181,10 +182,9 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-const paths = Object.fromEntries(Object.entries(SHAPES).map(([k, d]) => [k, new Path2D(d)]));
 const sprites = new Map();
-function sprite(shape, color, size) {
-  const key = `${shape}|${color}|${size}|${DPR}`;
+function sprite(plane, color, size) {
+  const key = `${plane.key}|${color}|${size}|${DPR}`;
   let c = sprites.get(key);
   if (!c) {
     c = document.createElement('canvas');
@@ -192,9 +192,10 @@ function sprite(shape, color, size) {
     c.width = c.height = px * DPR;
     const g = c.getContext('2d');
     g.scale(DPR, DPR); g.translate(px / 2, px / 2); g.scale(size / 32, size / 32);
-    g.lineJoin = 'round'; g.lineWidth = 2.2 * 32 / size; g.strokeStyle = 'rgba(12,16,22,.85)'; g.fillStyle = color;
+    g.lineJoin = 'round'; g.lineWidth = 2 * 32 / size; g.strokeStyle = 'rgba(12,16,22,.85)'; g.fillStyle = color;
     g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 3 * DPR; g.shadowOffsetY = 1.5 * DPR;
-    g.stroke(paths[shape]); g.shadowColor = 'transparent'; g.fill(paths[shape]);
+    const shape = outline(plane);
+    g.stroke(shape); g.shadowColor = 'transparent'; g.fill(shape);
     if (sprites.size > 1500) sprites.clear();
     sprites.set(key, c);
   }
@@ -349,20 +350,22 @@ function draw(now) {
   drawRoutes();
   drawAirway();
   drawConflicts(zoom);
-  const size0 = clamp(13 + (zoom - 3.5) * 4, 13, 34) * (S.ac.size > 1500 && zoom < 6 ? 0.8 : 1);
-  for (const a of screen) { a.r = size0 * typeInfo(a.type).scale * 0.42; placed.push([a.x - a.r, a.y - a.r, a.r * 2, a.r * 2]); }
+  const solid = S.d3 && space.matrix && (planes ||= new Planes()).ready, size0 = clamp(13 + (zoom - 3.5) * 4, 13, solid ? 60 : 34) * (solid ? 1.25 : 1) * (S.ac.size > 1500 && zoom < 6 ? 0.8 : 1);
+  for (const a of screen) { a.r = size0 * typeInfo(a.type, a.cat).scale * 0.42 * (solid ? nearness(a) : 1); placed.push([a.x - a.r, a.y - a.r, a.r * 2, a.r * 2]); }
   // With many aircraft this list gets long; icons only block labels when it matters
   if (placed.length > 600) placed = [];
   drawNav(zoom);
   drawAreaNames();
   drawSketch();
 
-  drawGhosts(size0);
+  if (solid) drawSolid(size0, sel);
+  else { drawGhosts(size0);
   for (const a of screen) {
     if (a === sel) continue;
     drawAircraft(a, size0, prefs.color === 'alt' ? altColor(a.alt) : '#ffc31f');
   }
   if (sel && screen.includes(sel)) drawAircraft(sel, size0 * 1.15, '#ff4d4d');
+  }
   if (prefs.labels) drawLabels(zoom, sel);
 }
 
@@ -428,35 +431,65 @@ function drawArea(t) {
   path(pts); ctx.closePath();
   ctx.strokeStyle = light() ? '#4a76a8' : '#6f9ccc'; ctx.lineWidth = 1.2; ctx.setLineDash([8, 5]); ctx.stroke(); ctx.setLineDash([]);
 }
-// Where changed aircraft are in reality
-function drawGhosts(size0) {
+// Where changed aircraft are in reality. solid: list that takes them as models
+function drawGhosts(size0, solid) {
   const grey = light() ? '#5f6b7a' : '#aab4c2';
   for (const a of S.ac.values()) {
     if (!a.real || !a.vis || S.live) continue;
-    const p = xy(a.real[0], a.real[1], a.real[2]), q = xy(a.la, a.lo, height(a));
+    const p = project(a.real[0], a.real[1], a.real[2]), q = xy(a.la, a.lo, height(a));
     if (Math.hypot(p.x - q.x, p.y - q.y) < 4) continue;
-    const info = typeInfo(a.type), size = Math.round(size0 * info.scale * 0.85), px = size + 8;
+    const info = typeInfo(a.type, a.cat), size = Math.round(size0 * info.scale * 0.85), px = size + 8;
     ctx.globalAlpha = 0.75; ctx.strokeStyle = grey; ctx.lineWidth = 1.2; ctx.setLineDash([3, 4]);
     ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(p.x, p.y); ctx.stroke(); ctx.setLineDash([]);
+    if (solid) {
+      if (!p.off) solid.push({ t: info.plane, x: p.x, y: p.y, w: p.w, size: size * clamp(space.center / p.w, 0.55, 1.7), frame: space.frame(a.real[0], near(a.real[1]), a.real[2], W, H), dir: a.real[3] * Math.PI / 180, pitch: 0, bank: 0, rgb: rgb(grey), alpha: 0.6 });
+      ctx.globalAlpha = 1; continue;
+    }
     ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a.real[3] * Math.PI / 180);
-    ctx.drawImage(sprite(info.shape, grey, size), -px / 2, -px / 2, px, px); ctx.restore(); ctx.globalAlpha = 1;
+    ctx.drawImage(sprite(info.plane, grey, size), -px / 2, -px / 2, px, px); ctx.restore(); ctx.globalAlpha = 1;
   }
 }
 
+// Predicted position in one minute
+function drawVector(a, color) {
+  if (!prefs.vectors || !(a.gs > 0)) return;
+  const d = a.gs / 60 / 60, r = a.trk * Math.PI / 180;
+  const p = project(a.la + d * Math.cos(r), a.lo + d * Math.sin(r) / Math.cos(a.la * Math.PI / 180), Math.max(0, a.alt + a.vs));
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+}
 function drawAircraft(a, size0, color) {
-  const info = typeInfo(a.type), size = Math.round(size0 * info.scale);
-  if (prefs.vectors && a.gs > 0) {   // predicted position in one minute
-    const d = a.gs / 60 / 60, r = a.trk * Math.PI / 180;
-    const p = project(a.la + d * Math.cos(r), a.lo + d * Math.sin(r) / Math.cos(a.la * Math.PI / 180), Math.max(0, a.alt + a.vs));
-    ctx.strokeStyle = color; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-  }
-  const img = sprite(info.shape, color, size), px = size + 8;
+  const info = typeInfo(a.type, a.cat), size = Math.round(size0 * info.scale);
+  drawVector(a, color);
+  const img = sprite(info.plane, color, size), px = size + 8;
   ctx.save(); ctx.translate(a.x, a.y);
   if (S.d3) { const z = nearness(a); ctx.transform(...space.plane(a.la, near(a.lo), height(a), W, H), 0, 0); ctx.scale(z, z); }
   ctx.rotate(a.dir * Math.PI / 180);
   ctx.drawImage(img, -px / 2, -px / 2, px, px);
   ctx.restore();
+}
+
+// Aircraft as solid models in the 3D view. They bank in turns and point up or down along their path
+let planes = null;
+function drawSolid(size0, sel) {
+  const list = [], RAD = Math.PI / 180;
+  drawGhosts(size0, list);
+  for (const a of screen) {
+    const hot = a === sel, color = hot ? [255, 77, 77] : prefs.color === 'alt' ? altRgb(a.alt) : [255, 195, 31], info = typeInfo(a.type, a.cat);
+    drawVector(a, `rgb(${color})`);
+    // The path is as steep on the screen as the exaggerated heights make it
+    const climb = a.ground || a.gs < 40 ? 0 : clamp(Math.atan(prefs.vex * a.vs / (a.gs * 101.27)), -0.5, 0.5);
+    a.nose = (a.nose ?? climb) + (climb - (a.nose ?? climb)) * 0.12; a.roll = (a.roll || 0) + ((a.ground ? 0 : a.bank || 0) - (a.roll || 0)) * 0.12;
+    list.push({ t: info.plane, x: a.x, y: a.y, w: hot ? -1 : a.w, size: size0 * info.scale * nearness(a) * (hot ? 1.15 : 1), frame: space.frame(a.la, near(a.lo), height(a), W, H), dir: a.dir * RAD, pitch: a.nose, bank: a.roll, rgb: color });
+  }
+  if (!list.length) return;
+  list.sort((p, q) => q.w - p.w);
+  ctx.drawImage(planes.render(list, W, H, DPR), 0, 0, W, H);
+}
+// Bank angle of a turn, from how fast the track changes [deg/s]
+function bankOf(a, rate) {
+  const bank = Math.abs(rate) < 0.08 ? 0 : clamp(Math.atan(a.gs * 0.5144 * rate * Math.PI / 180 / 9.81), -0.6, 0.6);
+  a.bank = (a.bank || 0) * 0.6 + bank * 0.4;
 }
 
 function drawLabels(zoom, sel) {
@@ -641,6 +674,8 @@ function onSnap(d) {
     // Glide from where the aircraft is drawn now to its newest position
     a.la0 = a.la; a.lo0 = a.lo + 360 * Math.round((lon - a.lo) / 360); a.dir0 = ((a.dir % 360) + 360) % 360;
     a.t0 = now; a.dur = S.interval * 1.15;
+    const dt = d.simt - (a.simt ?? d.simt); if (dt > 0) bankOf(a, ((d.trk[i] - a.trk + 540) % 360 - 180) / dt);
+    a.simt = d.simt;
     a.lat = a.tla = lat; a.lon = a.tlo = lon; a.alt = d.alt[i]; a.gs = d.gs[i]; a.trk = d.trk[i]; a.vs = d.vs[i];
     a.type = d.type[i]; a.orig = d.orig[i]; a.dest = d.dest[i];
     if (a.own && !own.has(id)) { a.trail = []; a.la0 = a.la = lat; a.lo0 = a.lo = lon; }   // back to its real position
@@ -760,7 +795,7 @@ function remaining(nm, min) {
   return T('剩余 {0} 海里', num(nm)) + (!m ? '' : m >= 60 ? T(' · 约 {0} 小时 {1} 分', Math.floor(m / 60), m % 60) : T(' · 约 {0} 分', m));
 }
 const carrier = id => airline(id) || S.airlines[id.slice(0, 3)] || null;
-const flightSub = a => [carrier(a.id) || (S.live && a.id !== a.reg && a.reg), typeInfo(a.type).name || a.type, a.dest && `→ ${a.dest}`].filter(Boolean).join(' · ');
+const flightSub = a => [carrier(a.id) || (S.live && a.id !== a.reg && a.reg), typeInfo(a.type, a.cat).name || a.type, a.dest && `→ ${a.dest}`].filter(Boolean).join(' · ');
 let searchSeq = 0;
 async function search() {
   const box = $('#results'), raw = $('#search').value.trim(), q = raw.toUpperCase(), seq = ++searchSeq;
@@ -971,7 +1006,7 @@ function select(id, pan = false) {
   if (S.flight?.id !== id) S.flight = null;
   if (pan) map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 7), duration: 900 });
   if (S.live) return showLive(a);
-  const info = typeInfo(a.type);
+  const info = typeInfo(a.type, a.cat);
   detail.innerHTML = `
     <div class="head"><div><h2>${esc(id)}</h2>${esc([carrier(id), info.name ? T('{0}（{1}）', info.name, a.type) : a.type].filter(Boolean).join(' · '))}</div><button class="x" data-act="close" aria-label="${T('关闭')}">×</button></div>
     <div id="d-live"></div>
@@ -1483,7 +1518,7 @@ map.on('mousemove', e => {
   map.getCanvas().style.cursor = a || p ? 'pointer' : '';
   tip.hidden = !(a && a.id !== S.sel) && !p;
   if (tip.hidden) return;
-  tip.innerHTML = a ? `<b>${esc(a.id)}</b> ${esc(typeInfo(a.type).name || a.type)}<br><small>${num(a.alt)} ft · ${Math.round(a.gs)} kt${a.orig || a.dest ? ` · ${esc(a.orig || '?')} → ${esc(a.dest || '?')}` : ''}</small>`
+  tip.innerHTML = a ? `<b>${esc(a.id)}</b> ${esc(typeInfo(a.type, a.cat).name || a.type)}<br><small>${num(a.alt)} ft · ${Math.round(a.gs)} kt${a.orig || a.dest ? ` · ${esc(a.orig || '?')} → ${esc(a.dest || '?')}` : ''}</small>`
     : `<b>${esc(p[0])}</b> ${esc(titleCase(p[1]))}`;
   tip.style.left = `${Math.min(e.point.x + 18, W - tip.offsetWidth - 8)}px`;
   tip.style.top = `${Math.min(e.point.y + 18, H - tip.offsetHeight - 8)}px`;
@@ -1613,6 +1648,8 @@ function onLive(d) {
     a.la0 = a.la; a.lo0 = a.lo + 360 * Math.round((tlo - a.lo) / 360); a.dir0 = ((a.dir % 360) + 360) % 360;
     a.t0 = now; a.dur = dur; a.tla = tla; a.tlo = tlo;
     const type = r.type || a.type || '', seen = time - age;
+    const gap = seen - (a.seen || seen);
+    if (typeof r.turn === 'number') bankOf(a, r.turn); else if (gap > 1 && a.trk !== undefined) bankOf(a, gap > 20 ? 0 : ((r.trk - a.trk + 540) % 360 - 180) / gap);
     Object.assign(a, r, { type, reg: r.reg || a.reg, desc: r.desc || a.desc, seen: Math.max(seen, a.seen || 0) });
     if (!a.trail.length || seen > a.trail.at(-1).t) extendTrail(a, seen);
   }
@@ -1625,7 +1662,7 @@ function onLive(d) {
 }
 
 async function showLive(a) {
-  const info = typeInfo(a.type);
+  const info = typeInfo(a.type, a.cat);
   S.flight = { id: a.id, trail: [], route: { active: -1, wps: [] } };
   detail.innerHTML = `
     <div class="head"><div><h2>${esc(a.id)}</h2>${esc([carrier(a.id), a.desc ? titleCase(a.desc) : info.name, a.reg].filter(Boolean).join(' · ')) || T('机型未知')}</div><button class="x" data-act="close" aria-label="${T('关闭')}">×</button></div>

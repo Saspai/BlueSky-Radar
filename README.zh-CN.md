@@ -18,6 +18,7 @@
 - **真实风**：使用 Open-Meteo 预报风，实时仿真中再用飞机回传的风修正。
 - **航路**：在地图上显示航路，支持导入 GeoJSON、CSV 和 X-Plane `awy.dat`。
 - **3D 空域**：真实地形，空域按上下限画成立体块，飞机、航迹和风在各自的高度上。点空域可看剖面和里面的飞机，也可以自己画空域。
+- **贴近机型的飞机**：图标按各机型的真实尺寸、机翼和发动机布局生成。在 3D 里是立体模型，会随转弯压坡度、随升降俯仰。
 - **中英文界面**：默认跟随浏览器语言，点地图右侧的 **EN** / **中文** 按钮切换。
 
 ## 运行截图
@@ -99,7 +100,7 @@
 | `app/airways.py`、`app/routes.py` | 航路和航线 |
 | `app/airspace.py` | 空域数据；单独运行可重建 `app/data/airspace_index.json` |
 | `app/update_navdata.py` | 重新下载 FAA 航路和 OpenFlights 航线 |
-| `app/web/` | 网页界面，中英文文字在 `i18n.js`，3D 空域在 `space3d.js` |
+| `app/web/` | 网页界面，中英文文字在 `i18n.js`，3D 空域在 `space3d.js`，飞机外形在 `planes.js` |
 | `data/scenario/` | BlueSky 自带的场景 |
 | `docs/screenshots/` | 本页的截图 |
 
