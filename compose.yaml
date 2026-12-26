@@ -1,0 +1,22 @@
+# NAS / Docker. For your home network only: there is no password, so do not open the port to the internet.
+# 仅限家庭网络使用：没有密码，不要把端口开放到互联网。
+services:
+  bluesky-radar:
+    build: .
+    image: bluesky-radar
+    container_name: bluesky-radar
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8642:8642"
+    environment:
+      # The addresses you type in the browser, with the port / 浏览器里输入的地址，带端口
+      RADAR_ALLOW: "192.168.1.10:8642,nas.local:8642"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8642/', timeout=8)"]
+      interval: 1m
+      timeout: 10s
+      start_period: 2m

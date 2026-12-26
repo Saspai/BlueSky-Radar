@@ -8,6 +8,7 @@ import argparse
 import datetime
 import json
 import mimetypes
+import os
 import queue
 import re
 import signal
@@ -583,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def local_request(self):
         """Refuse other websites: they could otherwise command the simulator."""
-        if self.headers.get('Host', '') not in self.hosts:
+        if self.headers.get('Host', '').lower() not in self.hosts:
             return False
         origin = self.headers.get('Origin')
         return origin is None or urlsplit(origin).netloc in self.hosts
@@ -774,11 +775,14 @@ def main():
     ap.add_argument('--scenario', default='demo.scn', help="scenario to load, or 'none'")
     ap.add_argument('--port', type=int, default=8642)
     ap.add_argument('--no-browser', action='store_true')
+    ap.add_argument('--host', default='127.0.0.1', help='address to listen on; 0.0.0.0 opens it to your network')
+    ap.add_argument('--allow', default=os.environ.get('RADAR_ALLOW', ''),
+                    help='addresses typed in the browser, besides localhost: 192.168.1.10:8642,nas.local:8642')
     args = ap.parse_args()
 
     # Claim the port first: loading the navigation data takes a few seconds
     try:
-        httpd = Server(('127.0.0.1', args.port), Handler)
+        httpd = Server((args.host, args.port), Handler)
     except OSError:
         sys.exit(f'Port {args.port} is in use. Is BlueSky Radar already running? '
                  'Use --port to pick another one.')
@@ -788,7 +792,8 @@ def main():
     fix_circle_areas()
     radar = Radar(None if args.scenario.lower() == 'none' else args.scenario, Handler.live)
     Handler.radar = radar
-    Handler.hosts = (f'127.0.0.1:{args.port}', f'localhost:{args.port}')
+    Handler.hosts = {f'127.0.0.1:{args.port}', f'localhost:{args.port}',
+                     *(h.strip().lower() for h in args.allow.split(',') if h.strip())}
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f'http://localhost:{args.port}/'
     print(f'\nBlueSky Radar: {url}   (Ctrl+C to stop)', flush=True)

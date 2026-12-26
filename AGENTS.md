@@ -89,4 +89,4 @@ Lines such as `Failed to load BADA performance model` and `RTree could not be lo
 - Aircraft shapes come from the table in `app/web/planes.js` (ICAO type, dimensions, engine layout). One row gives both the flat icon and the 3D model; the first match wins.
 - All altitudes in the code are pressure altitudes in feet. Show them with `at(alt, aircraft)` (FL350 or A090), and read typed ones with `toPressure()`, both based on `app/web/tags.js`.
 - There is no automated test suite. Check changes in the running app.
-- Keep the server bound to `127.0.0.1`.
+- Keep the server bound to `127.0.0.1` by default. Only the Docker setup listens on the network, and the server still refuses addresses that are not in `RADAR_ALLOW`.

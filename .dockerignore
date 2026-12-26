@@ -1,0 +1,11 @@
+.git
+.venv
+docs
+**/__pycache__
+**/.DS_Store
+app/cache
+data/settings.cfg
+data/cache
+data/output
+data/plugins
+**/._*

@@ -80,6 +80,16 @@ Options, added after the start command: `--port 8700`, `--no-browser`, `--scenar
 
 So far it has only been run on a Mac with Apple silicon. Windows, Linux and Intel Macs are untested.
 
+## Run it on a NAS
+
+For a NAS or home server with Docker, such as Synology Container Manager. Every device in your home network can then open it.
+
+1. Copy the project folder to the NAS.
+2. In `compose.yaml`, set `RADAR_ALLOW` to the addresses you will type in the browser, with the port, such as `192.168.1.10:8642`. Other addresses are refused.
+3. Create a project from the folder in Container Manager, or run `docker compose up -d --build`. The first build downloads about 200 MB.
+
+Everyone who opens it shares one simulation, and there is no password. Keep it inside your home network and do not open the port to the internet.
+
 ## If something goes wrong
 
 - **`Port 8642 is in use`**: it is probably already running, so open <http://localhost:8642>. Otherwise choose another port with `--port`.
@@ -94,7 +104,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 - Airspaces you draw are only saved in your browser and do not affect how aircraft fly.
 - A altitudes are corrected with the QNH set by low aircraft nearby. The automatic transition altitude is the usual one for each region, and can be changed. Aircraft created in the simulation have no ASSR code.
 - Live data comes from volunteers' receivers; coverage is best in Europe and the US. Origins and destinations are looked up by callsign and can be wrong.
-- The server only accepts connections from your own computer. It requests maps, terrain, airspaces, flights and weather from the services below, which can see the area you are looking at.
+- The server only accepts connections from your own computer, unless you run it on a NAS as above. It requests maps, terrain, airspaces, flights and weather from the services below, which can see the area you are looking at.
 
 ## Project layout
 
@@ -110,6 +120,7 @@ So far it has only been run on a Mac with Apple silicon. Windows, Linux and Inte
 | `app/update_navdata.py` | downloads FAA airways and OpenFlights routes again |
 | `app/web/` | web interface; its texts in both languages are in `i18n.js`, the 3D airspaces in `space3d.js`, the aircraft shapes in `planes.js`, altitudes and labels in `tags.js`, the measuring in `ruler.js` |
 | `data/scenario/` | scenarios that come with BlueSky |
+| `Dockerfile`, `compose.yaml` | for running it on a NAS |
 | `docs/screenshots/` | screenshots on this page |
 
 ## Data and software
